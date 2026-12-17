@@ -1,0 +1,13 @@
+.local/
+.env
+.env.*
+dist/
+coverage/
+node_modules/
+package-lock.json
+untitled folder/
+runs/*
+!runs/README.md
+!runs/sanitized/
+runs/sanitized/*
+!runs/sanitized/README.md
