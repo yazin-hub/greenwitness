@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process';
-import { it } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { expect, it } from 'vitest';
 
 it('loads the published Omega ESM entry points in Node without credentials or agents', () => {
   const script = `
@@ -10,9 +10,19 @@ it('loads the published Omega ESM entry points in Node without credentials or ag
       assert.ok(Object.keys(entryPoint).length > 0, name);
     }
   `;
-  execFileSync(process.execPath, ['--input-type=module'], {
-    input: script,
-    env: { NODE_ENV: 'test', OMEGA_TELEMETRY: '0' },
-    timeout: 10_000,
-  });
+  const { error, signal, status, stdout, stderr } = spawnSync(
+    process.execPath,
+    ['--input-type=module'],
+    {
+      input: script,
+      env: { NODE_ENV: 'test', OMEGA_TELEMETRY: '0' },
+      timeout: 10_000,
+      encoding: 'utf8',
+    },
+  );
+
+  expect(
+    { error, signal, status },
+    `Omega import check failed.\nstdout:\n${stdout ?? ''}\nstderr:\n${stderr ?? ''}`,
+  ).toEqual({ error: undefined, signal: null, status: 0 });
 });
