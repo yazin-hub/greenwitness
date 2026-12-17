@@ -2,7 +2,7 @@
 
 **Your tests passed. What did they miss?**
 
-GreenWitness is a WeMakeDevs Night Shift project built with Tirion. The goal is an overnight engineering team that can challenge passing CI and produce independently verified evidence of testing gaps. This repository currently contains **Phase 1 only**: strict TypeScript, validated local configuration, and persistent SQLite experiment storage.
+GreenWitness is a WeMakeDevs Night Shift project built with Tirion. The goal is an overnight engineering team that can challenge passing CI and produce independently verified evidence of testing gaps. The current foundation includes strict TypeScript, validated local configuration, persistent SQLite experiment storage, and a GitHub Actions pipeline for testing and SonarQube Cloud analysis. Autonomous workflows are not implemented yet.
 
 ## Getting started
 
@@ -33,10 +33,36 @@ Startup creates the local SQLite schema if needed and exits. It does not create 
 
 Vitest is pinned to a 4.x release because the checked 5.x release does not declare support for Node 25. React, Vite, and Tailwind are installed for future development; there is no dashboard. Omega has a credential-free package import smoke test, but no agent workflow is configured or started.
 
-## Security and SonarQube Cloud
+To reproduce the build job locally, use Node.js **26.15.0** (the CI pin, within the package's supported Node 26 range) and an npm version allowed by `package.json`:
+
+```sh
+npm ci
+npm run typecheck
+npm run lint
+npm run format:check
+npm run build
+npm run test:coverage
+test -s coverage/lcov.info
+```
+
+Vitest prints the measured coverage and writes `coverage/lcov.info`. No SonarQube credentials are needed to generate or verify this report.
+
+## GitHub Actions and SonarQube Cloud
+
+[Build](.github/workflows/build.yml) runs on pushes to `main`, PRs targeting `main`, and manual dispatches. The build job uses npm caching and runs the checks above on `ubuntu-latest` with only repository read permission. It uploads a single LCOV file for one day. The scan job downloads that exact artifact from the same workflow run and does not install npm dependencies or run project scripts.
+
+Only the scan job can request a GitHub OIDC identity token. It runs in `yazin-hub/greenwitness` for eligible pushes and manual dispatches on `main`, and same-repository PRs to `main`. Fork and Dependabot PRs get the build checks but not an authenticated scan. The SonarQube auth action exchanges the OIDC identity for a project-scoped, short-lived token and passes it only to the scanner. Do not create a permanent `SONAR_TOKEN` secret for this workflow.
+
+`sonar-project.properties` scopes production code to `src/` and tests to `tests/`. The workflow supplies the project key and organization from OIDC, configures the LCOV path, and waits up to 300 seconds for the project's default Quality Gate. A failed gate or a wait timeout fails the scan job. No findings or production code are excluded to change the result.
+
+### One-time setup
+
+1. Confirm the [GitHub project binding and secretless analysis](https://docs.sonarsource.com/sonarqube-cloud/analyzing-source-code/ci-based-analysis/github-actions-for-sonarcloud/secretless-github): bind `yazin-hub/greenwitness` to the intended SonarQube Cloud project, and have an organization admin enable secretless analysis. The workflow assumes one bound project in the default EU region; US or Australian projects need the matching `sonar-region` input on the auth step.
+2. Select CI-based analysis in the SonarQube Cloud project's analysis settings and disable automatic analysis if enabled. Keep the default Quality Gate.
+3. Once the workflow is on `main`, run it there from GitHub Actions and verify both the workflow result and the Quality Gate in SonarQube Cloud. If configuring required checks, keep the build check required for all PRs; the authenticated scan is skipped on forks and Dependabot PRs.
+
+## Local security
 
 Use `.env.example` for empty placeholders, never for real keys. `.env`, local state, checkpoints, raw logs, and coverage are ignored. Review manually sanitized evidence in `runs/sanitized/` before publishing it; the directory does not sanitize content automatically.
-
-`sonar-project.properties` provides local analysis paths and points at the LCOV file. When a repository and SonarQube Cloud project exist, configure the real organization and project key, generate coverage before the CI-based scanner runs, and supply its token through CI secret storage. There is no remote, scanner workflow, authentication, or quality-gate result in Phase 1.
 
 See [the module boundaries](docs/architecture.md), the [Night Shift challenge](https://www.wemakedevs.org/hackathons/nightshift), [Omega](https://github.com/future-agi/omega), [Tirion](https://www.tirioncode.com/docs/), and the [SonarQube Cloud LCOV guide](https://docs.sonarsource.com/sonarqube-cloud/analyzing-source-code/test-coverage/javascript-typescript-test-coverage).
