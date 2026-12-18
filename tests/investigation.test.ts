@@ -142,9 +142,12 @@ describe('native Omega investigation', () => {
     mkdirSync(directory, { recursive: true });
     const stale = join(root, 'coverage', 'lcov.info');
     writeFileSync(stale, reportText(1));
-    // The fixture has no node_modules, so the fixed npm script cannot launch Vitest.
+    // The fixture has no node_modules: preserve command-not-found status without spawning.
     const result = await runBaseline(root, directory);
     expect(result).toMatchObject({ status: 'failed', exitCode: 127 });
+    expect(result.diagnostics).toEqual([
+      'Local Vitest entry point is missing; baseline subprocess was not started.',
+    ]);
     expect(result.reportPath).not.toBe(stale);
     expect(existsSync(result.reportPath)).toBe(false);
     expect(existsSync(stale)).toBe(true);

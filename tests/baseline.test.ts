@@ -1,7 +1,9 @@
-import type { ChildProcess } from 'node:child_process';
+import { spawnSync, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import {
   chmodSync,
+  constants,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -11,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -159,23 +161,42 @@ function fixture(run: (root: string, state: string) => Promise<void>) {
   };
 }
 
-function setupScript(root: string, script: string) {
+function setupVitest(root: string, script: string) {
   writeFileSync(
     join(root, 'package.json'),
-    JSON.stringify({ scripts: { 'test:coverage': 'vitest run --coverage' } }),
+    JSON.stringify({
+      scripts: {
+        'test:coverage': 'vitest run --coverage',
+        'pretest:coverage': 'exit 91',
+        'posttest:coverage': 'exit 92',
+      },
+    }),
   );
-  mkdirSync(join(root, 'node_modules', '.bin'), { recursive: true });
-  writeFileSync(join(root, 'node_modules', '.bin', 'vitest'), script, {
-    mode: 0o700,
-  });
+  const directory = join(root, 'node_modules', 'vitest');
+  mkdirSync(directory, { recursive: true });
+  const entry = join(directory, 'vitest.mjs');
+  // The entry is read by Node; it deliberately has no executable bit or .bin shim.
+  writeFileSync(entry, script, { mode: 0o600 });
+  return entry;
 }
 
 it(
-  'runs a real isolated npm subprocess, preserving paths with spaces and retaining only test counts',
+  'runs the local Vitest entry through Node, preserving coverage arguments, spaces and sanitized counts',
   fixture(async (root, state) => {
-    setupScript(
+    setupVitest(
       root,
-      '#!/bin/sh\nprintf "private detail\\n Test Files  1 passed (1)\\nTests 2 passed (2)\\n"\nprintf "private stderr\\n" >&2\n',
+      `
+import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+const [run, coverage, option, directory] = process.argv.slice(2);
+assert.deepEqual([run, coverage, option], ['run', '--coverage', '--coverage.reportsDirectory']);
+assert.equal(directory, join(process.env.HOME, 'coverage'));
+mkdirSync(directory);
+writeFileSync(join(directory, 'lcov.info'), 'fixture report');
+console.log('private detail\\n Test Files  1 passed (1)\\nTests 2 passed (2)');
+console.error('private stderr');
+`,
     );
     const result = await runBaseline(relative(process.cwd(), root), state);
     expect(result).toMatchObject({
@@ -185,6 +206,7 @@ it(
     expect(result.reportPath).toMatch(
       /GreenWitness spaces .*\/state\/baseline-\w+\/coverage\/lcov\.info$/,
     );
+    expect(existsSync(result.reportPath)).toBe(true);
     const lock = openStateLock(state, 'baseline-lock.sqlite');
     try {
       expect(() => lock.exec('BEGIN IMMEDIATE')).not.toThrow();
@@ -196,13 +218,86 @@ it(
 );
 
 it(
+  'runs the baseline when the active Node comes from a mode-0777 hosted-style tool cache',
+  fixture(async (root, state) => {
+    setupVitest(
+      root,
+      `
+import assert from 'node:assert/strict';
+assert.equal(process.env.PATH, '/usr/bin:/bin');
+console.log('Tests 1 passed (1)');
+`,
+    );
+    const cache = join(root, 'hosted tool cache');
+    const bin = join(cache, 'node', '26.15.0', 'x64', 'bin');
+    mkdirSync(bin, { recursive: true });
+    chmodSync(cache, 0o777);
+    const node = join(bin, 'node');
+    const runtime = realpathSync(process.execPath);
+    copyFileSync(runtime, node, constants.COPYFILE_FICLONE);
+    // Homebrew's executable links libnode relative to its own installation.
+    const libraries = join(dirname(runtime), '..', 'lib');
+    if (existsSync(libraries))
+      symlinkSync(libraries, join(bin, '..', 'lib'), 'dir');
+    const child = spawnSync(
+      node,
+      [
+        '--import',
+        'tsx',
+        'tests/fixtures/baseline-hosted-tool-cache.ts',
+        root,
+        state,
+      ],
+      {
+        env: { PATH: bin },
+        encoding: 'utf8',
+        timeout: 12_000,
+      },
+    );
+    expect(child.error).toBeUndefined();
+    expect(child.status, child.stderr).toBe(0);
+    expect(JSON.parse(child.stdout)).toMatchObject({
+      node,
+      result: { ...passed, diagnostics: ['Tests 1 passed (1)'] },
+    });
+  }),
+  15_000,
+);
+
+it.each(['group-writable dependency directory', 'symlinked Vitest entry'])(
+  'fails before spawning for a %s and reports only the trust diagnostic',
+  (problem) =>
+    fixture(async (root, state) => {
+      const entry = setupVitest(root, 'console.log("unexpected execution");');
+      if (problem === 'group-writable dependency directory')
+        chmodSync(join(root, 'node_modules'), 0o775);
+      else {
+        const target = join(root, 'untrusted.mjs');
+        writeFileSync(target, 'console.log("unexpected execution");');
+        rmSync(entry);
+        symlinkSync(target, entry);
+      }
+      const result = await runBaseline(root, state);
+      expect(result).toMatchObject({
+        status: 'failed',
+        exitCode: null,
+        signal: null,
+        diagnostics: [
+          'Local Vitest entry point failed trust validation; baseline subprocess was not started.',
+        ],
+      });
+      expect(existsSync(result.reportPath)).toBe(false);
+    })(),
+  15_000,
+);
+
+it(
   'cancels an active baseline and releases its lock after cleaning up the subprocess group',
   fixture(async (root, state) => {
     const ready = join(root, 'ready');
-    setupScript(
+    setupVitest(
       root,
-      `#!/usr/bin/env node
-const { writeFileSync } = require('node:fs');
+      `import { writeFileSync } from 'node:fs';
 process.on('SIGTERM', () => {});
 writeFileSync(${JSON.stringify(ready)}, 'ready');
 setInterval(() => {}, 1000);
@@ -289,7 +384,7 @@ it(
 );
 
 it(
-  'reports lock contention without running npm or releasing the existing writer',
+  'reports lock contention without running Vitest or releasing the existing writer',
   fixture(async (root, state) => {
     mkdirSync(join(state, 'baseline-Valid1'));
     const lock = openStateLock(state, 'baseline-lock.sqlite');
@@ -319,7 +414,10 @@ it(
 it(
   'publishes a nonzero subprocess result before releasing the worker lock',
   fixture(async (root, state) => {
-    setupScript(root, '#!/bin/sh\nprintf "unexpected detail\\n"\nexit 9\n');
+    setupVitest(
+      root,
+      'console.log("unexpected detail");\nprocess.exitCode = 9;',
+    );
     mkdirSync(join(state, 'baseline-Valid1'));
     const other = openStateLock(state, 'baseline-lock.sqlite');
     try {

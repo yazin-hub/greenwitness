@@ -2,7 +2,11 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { baselineAttempt, openStateLock } from './baseline-state.js';
-import { npmEntrypoint, restrictedEnvironment } from './toolchain.js';
+import {
+  restrictedEnvironment,
+  vitestEntrypoint,
+  VitestValidationError,
+} from './toolchain.js';
 
 export const receiptSchema = z
   .object({
@@ -58,7 +62,16 @@ export async function observeChild(
   let child: ChildProcess;
   try {
     child = launch();
-  } catch {
+  } catch (error) {
+    if (error instanceof VitestValidationError) {
+      // Preserve the missing-command status without claiming a process ran.
+      return {
+        exitCode: error.reason === 'missing' ? 127 : null,
+        signal: null,
+        stdout: '',
+        failure: error.message,
+      };
+    }
     return { exitCode: null, signal: null, stdout: '', failure: launchError };
   }
   return new Promise((resolve) => {
@@ -156,10 +169,9 @@ export async function verifyBaseline(
       spawn(
         process.execPath,
         [
-          npmEntrypoint(),
+          vitestEntrypoint(root),
           'run',
-          'test:coverage',
-          '--',
+          '--coverage',
           '--coverage.reportsDirectory',
           join(directory, 'coverage'),
         ],
@@ -171,11 +183,6 @@ export async function verifyBaseline(
             HOME: directory,
             GREENWITNESS_BASELINE: '1',
             NO_COLOR: '1',
-            npm_config_cache: join(directory, 'npm-cache'),
-            npm_config_userconfig: join(directory, 'empty-user.npmrc'),
-            npm_config_globalconfig: join(directory, 'empty-global.npmrc'),
-            npm_config_offline: 'true',
-            npm_config_ignore_scripts: 'true',
           },
           stdio: ['ignore', 'pipe', 'pipe'],
         },
