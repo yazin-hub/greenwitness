@@ -61,6 +61,18 @@ The command prints a stable investigation ID and summary to stderr and emits a J
 
 Evidence is in `.local/experiments.sqlite`; native checkpoints are in `.local/investigation/checkpoints.sqlite`. Each baseline writes a fresh `baseline-*/coverage/lcov.info` under `.local/investigation/`, never consuming or replacing existing root `coverage/lcov.info`. Both databases and the per-attempt files are ignored by Git. Resume refuses a changed revision, fingerprint, or workflow version. See [architecture and recovery limits](docs/architecture.md) before relying on a run for unattended work.
 
+## Historical replay (Phase 6A)
+
+```sh
+# Start your Docker engine first (for Colima: colima start).
+docker pull node:20-bookworm-slim
+npm run replay -- --target date-fns-isoweek
+```
+
+The command fetches and verifies the two date-fns tags in `~/.greenwitness/cache/`. It locks each execution to the locally pulled Node image digest, builds one dependency image per version with `npm ci --ignore-scripts` (network required), then runs the unchanged upstream `src/getISOWeek/test.ts` three times per version and timezone in offline, non-root containers. No checkout, host directory, or host environment is passed to the test containers. The baseline treats timeouts, Docker errors, and missing Vitest assertion results as inconclusive, not test failures. The observed matrix determines the verdict.
+
+Each completed attempt is stored in `historical_replay_runs` in `.local/experiments.sqlite`. A completed matrix produces a local `runs/sanitized/replay-<id>.json`; this JSON is ignored by Git. Output is bounded and redacts known credential forms and home paths, but review it before sharing. The base image tag can move: record or reuse the printed report’s digest when comparing runs. This milestone runs only the original upstream test; it does not create new regression tests.
+
 ## GitHub Actions and SonarQube Cloud
 
 [Build](.github/workflows/build.yml) runs on pushes to `main`, PRs targeting `main`, and manual dispatches. The build job uses npm caching and runs the checks above on `ubuntu-latest` with only repository read permission. It uploads a single LCOV file for one day. The scan job downloads that exact artifact from the same workflow run and does not install npm dependencies or run project scripts.

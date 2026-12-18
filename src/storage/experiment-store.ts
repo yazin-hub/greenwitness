@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { InvestigationStore } from './investigation-store.js';
+import { ReplayStore } from './replay-store.js';
 import {
   experimentSchema,
   type Experiment,
@@ -54,6 +55,10 @@ export class ExperimentStore {
 
   investigations(): InvestigationStore {
     return new InvestigationStore(this.database);
+  }
+
+  replays(): ReplayStore {
+    return new ReplayStore(this.database);
   }
 
   close(): void {

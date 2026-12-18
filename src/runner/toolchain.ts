@@ -7,7 +7,11 @@ import {
 } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
-function trusted(path: string, allowSystemSticky = false) {
+function trusted(
+  path: string,
+  allowSystemSticky = false,
+  allowHomebrew = false,
+) {
   const stat = statSync(path);
   // In a system-owned sticky directory, other users cannot replace an owned child.
   if (
@@ -17,28 +21,42 @@ function trusted(path: string, allowSystemSticky = false) {
     (stat.mode & 0o1000) !== 0
   )
     return true;
+  const homebrewAdmin =
+    allowHomebrew &&
+    process.platform === 'darwin' &&
+    path.startsWith('/opt/homebrew/') &&
+    stat.gid === 80;
   return (
     (stat.uid === 0 || stat.uid === process.getuid?.()) &&
-    (stat.mode & 0o022) === 0
+    (stat.mode & (homebrewAdmin ? 0o002 : 0o022)) === 0
   );
 }
 
-function trustedParents(path: string, allowSystemSticky = false) {
+function trustedParents(
+  path: string,
+  allowSystemSticky = false,
+  allowHomebrew = false,
+) {
   for (let directory = dirname(path); ; directory = dirname(directory)) {
-    if (!trusted(directory, allowSystemSticky)) return false;
+    if (!trusted(directory, allowSystemSticky, allowHomebrew)) return false;
     if (directory === dirname(directory)) return true;
   }
 }
 
-function resolveTool(name: string, candidates: string[], mode: number) {
+function resolveTool(
+  name: string,
+  candidates: string[],
+  mode: number,
+  allowHomebrew = false,
+) {
   for (const candidate of candidates) {
     try {
       const path = realpathSync(candidate);
       if (
         !statSync(path).isFile() ||
-        !trusted(path) ||
-        !trustedParents(candidate) ||
-        !trustedParents(path)
+        !trusted(path, false, allowHomebrew) ||
+        !trustedParents(candidate, false, allowHomebrew) ||
+        !trustedParents(path, false, allowHomebrew)
       )
         continue;
       accessSync(path, mode);
@@ -52,6 +70,20 @@ function resolveTool(name: string, candidates: string[], mode: number) {
 
 export function gitExecutable() {
   return resolveTool('Git', ['/usr/bin/git', '/bin/git'], constants.X_OK);
+}
+
+export function dockerExecutable() {
+  return resolveTool(
+    'Docker',
+    [
+      '/usr/bin/docker',
+      '/usr/local/bin/docker',
+      '/opt/homebrew/bin/docker',
+      '/Applications/Docker.app/Contents/Resources/bin/docker',
+    ],
+    constants.X_OK,
+    true,
+  );
 }
 
 export class VitestValidationError extends Error {
