@@ -47,10 +47,14 @@ function commands() {
       );
     }
     if (tool === 'docker' && args[0] === 'image' && args[1] === 'inspect')
-      return ok(JSON.stringify(['unrelated:tag', `node@${base}`]));
+      return ok(
+        args[3] === '{{.Id}}'
+          ? image
+          : JSON.stringify(['unrelated:tag', `node@${base}`]),
+      );
     if (tool === 'docker' && args[0] === 'build') {
       builds++;
-      return ok(image);
+      return ok('Build finished; output is not an image ID');
     }
     if (tool === 'docker' && args[0] === 'run') {
       const failed = builds === 1 && args.includes('TZ=America/New_York');
@@ -85,8 +89,15 @@ it('fetches and verifies both commits before execution and builds exactly two im
     '/cache/run/buggy',
     installRecipe,
   );
-  expect(installRecipe).toContain('npm ci --ignore-scripts');
-  expect(installRecipe).toContain('USER node');
+  expect(installRecipe).toContain(
+    [
+      'ADD --chown=node:node source.tar /home/node/replay/',
+      'WORKDIR /home/node/replay',
+      'RUN chown node:node /home/node/replay',
+      'USER node',
+      'RUN npm ci --ignore-scripts --no-audit --no-fund && test -f node_modules/vitest/vitest.mjs',
+    ].join('\n'),
+  );
   const args = run.mock.calls.map(([, command]) => command);
   expect(args[2]).toEqual([
     '--git-dir',
@@ -104,6 +115,16 @@ it('fetches and verifies both commits before execution and builds exactly two im
   expect(args.find((command) => command[0] === 'build')).toContain(
     `BASE_IMAGE=node@${base}`,
   );
+  expect(args.find((command) => command[0] === 'build')).not.toContain(
+    '--quiet',
+  );
+  expect(args).toContainEqual([
+    'image',
+    'inspect',
+    '--format',
+    '{{.Id}}',
+    'greenwitness-replay:fixture-buggy',
+  ]);
   expect(args.find((command) => command[2] === 'archive')).toContain(
     replayTarget.versions.buggy.sha,
   );
@@ -276,6 +297,44 @@ it('fails safely on missing image and refuses a digest from another repository',
     ),
   ).toThrow('no verifiable registry digest');
 });
+
+it.each([
+  [
+    '#8 2.15 npm error path /home/node/replay/node_modules',
+    'npm error path [home]/replay/node_modules',
+  ],
+  [
+    "npm ERR! Error: EACCES: permission denied, mkdir '/var/lib/replay/node_modules'",
+    '/var/lib/replay/node_modules',
+  ],
+])(
+  'keeps the first npm code and install path even before the retained log tail',
+  (pathLine, expected) => {
+    const original = commands();
+    const execute = vi.fn<Execute>((tool, args, timeout) =>
+      args[0] === 'build'
+        ? {
+            exitCode: 243,
+            output: [
+              '#8 2.14 npm error code EACCES',
+              pathLine,
+              'npm error code SECOND',
+              ...Array<string>(50).fill('npm error permission help'),
+              'npm error token=synthetic-secret',
+            ].join('\n'),
+          }
+        : original(tool, args, timeout),
+    );
+    expect(() => replay(options(execute))).toThrow(
+      'Installing locked dependencies for v3.3.0 failed. #8 2.14 npm error code EACCES',
+    );
+    expect(() => replay(options(execute))).toThrow(expected);
+    expect(() => replay(options(execute))).toThrow(/token=\[redacted\]$/);
+    expect(execute.mock.calls.some(([, args]) => args[0] === 'run')).toBe(
+      false,
+    );
+  },
+);
 
 it('marks timed-out Docker runs inconclusive and removes their owned containers', () => {
   const original = commands();

@@ -101,7 +101,11 @@ export function verifySha(tag: string, output: string, expected: string) {
   return actual.data;
 }
 
-export function sanitizeOutput(output: string, paths: readonly string[]) {
+export function sanitizeOutput(
+  output: string,
+  paths: readonly string[],
+  lineLimit = 40,
+) {
   const ansi = new RegExp(
     `${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`,
     'gu',
@@ -136,7 +140,7 @@ export function sanitizeOutput(output: string, paths: readonly string[]) {
     .split('\n')
     .map((line) => line.trimEnd())
     .filter(Boolean)
-    .slice(-40)
+    .slice(-lineLimit)
     .map((line) => line.slice(0, 500));
 }
 
