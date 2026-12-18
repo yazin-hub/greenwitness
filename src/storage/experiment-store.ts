@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { InvestigationStore } from './investigation-store.js';
 import {
   experimentSchema,
   type Experiment,
@@ -49,6 +50,10 @@ export class ExperimentStore {
       )
       .get(id);
     return row === undefined ? undefined : experimentSchema.parse(row);
+  }
+
+  investigations(): InvestigationStore {
+    return new InvestigationStore(this.database);
   }
 
   close(): void {

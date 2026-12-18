@@ -31,7 +31,7 @@ Startup creates the local SQLite schema if needed and exits. It does not create 
 | `npm run format:check`  | Check formatting without writing files.             |
 | `npm run test:coverage` | Run tests and generate `coverage/lcov.info`.        |
 
-Vitest is pinned to a 4.x release because the checked 5.x release does not declare support for Node 25. React, Vite, and Tailwind are installed for future development; there is no dashboard. Omega has a credential-free package import smoke test, but no agent workflow is configured or started.
+Vitest is pinned to a 4.x release because the checked 5.x release does not declare support for Node 25. React, Vite, and Tailwind are installed for future development; there is no dashboard. The repository investigation uses Omega without agents or model providers.
 
 To reproduce the build job locally, use Node.js **26.15.0** (the CI pin, within the package's supported Node 26 range) and an npm version allowed by `package.json`:
 
@@ -46,6 +46,20 @@ test -s coverage/lcov.info
 ```
 
 Vitest prints the measured coverage and writes `coverage/lcov.info`. No SonarQube credentials are needed to generate or verify this report.
+
+## Repository investigation (Phase 5A)
+
+```sh
+npm run investigate
+npm run investigate -- --status <run-id>
+npm run investigate -- --resume <run-id>
+```
+
+Run this from the trusted GreenWitness checkout with dependencies already installed. Omega 1.5.0 runs a deterministic graph: inspect the repository, run the Vitest coverage baseline, analyze fresh LCOV, route by outcome, and store the evidence. No AI agent, service credentials, Docker, or model calls are involved. Existing `npm run dev` and `npm start` behavior is unchanged.
+
+The command prints a stable investigation ID and summary to stderr and emits a JSON report (for JSON-only stdout, use `npm --silent run investigate`). Status and resume also accept the original Omega run ID once it has been recorded. A failed baseline or inconclusive coverage exits nonzero; uncovered lines are investigation leads, not defects. The report includes the Git revision and whether relevant working-tree inputs differed from the commit.
+
+Evidence is in `.local/experiments.sqlite`; native checkpoints are in `.local/investigation/checkpoints.sqlite`. Each baseline writes a fresh `baseline-*/coverage/lcov.info` under `.local/investigation/`, never consuming or replacing existing root `coverage/lcov.info`. Both databases and the per-attempt files are ignored by Git. Resume refuses a changed revision, fingerprint, or workflow version. See [architecture and recovery limits](docs/architecture.md) before relying on a run for unattended work.
 
 ## GitHub Actions and SonarQube Cloud
 
