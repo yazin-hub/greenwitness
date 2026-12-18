@@ -45,12 +45,25 @@ describe('LCOV line evidence', () => {
     ]);
   });
 
+  it('reads absolute paths and CRLF line endings while ignoring LCOV branch metadata', () => {
+    const text =
+      'TN:fixture\r\nSF:/repo/src/a.ts\r\nDA:1,2,sum\r\nBRDA:1,0,0,2\r\nBRF:1\r\nBRH:1\r\nend_of_record\r\n';
+    expect(parseCoverage(text, '/repo', [a])).toMatchObject({
+      files: [{ file: a, lines: 1, covered: 1, percent: 100, uncovered: [] }],
+      missing: [],
+    });
+  });
+
   it.each([
     '',
     'SF:src/a.ts\nDA:1,1',
     record(a, 'DA:1,-1'),
     record(a, 'DA:1,1\nDA:1,0'),
     record(a, 'DA:1,1\nLH:0'),
+    record(a, 'DA:1,1\nLF:1\nLF:1'),
+    record(a, 'LF:9007199254740992'),
+    record(a, 'LF:not-a-number'),
+    record(a, 'DA:1,1\nUNKNOWN:1'),
     record('../other.ts', 'DA:1,1'),
     record(a, 'LF:0') + record(a, 'LF:0'),
   ])('rejects invalid LCOV %j', (text) => {

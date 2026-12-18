@@ -36,10 +36,11 @@ export class InvestigationStore {
       );
   }
 
-  bindOmegaRun(runId: string, omegaRunId: string): void {
+  // Only called with the execution lock held and no durable checkpoint.
+  bindUncheckpointedOmegaRun(runId: string, omegaRunId: string): void {
     this.database
       .prepare(
-        'UPDATE investigations SET omegaRunId = ? WHERE runId = ? AND omegaRunId IS NULL',
+        'UPDATE investigations SET omegaRunId = ? WHERE runId = ? AND report IS NULL',
       )
       .run(omegaRunId, runId);
   }

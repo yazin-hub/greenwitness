@@ -6,12 +6,14 @@ import {
   mkdtempSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { runInvestigation } from '../src/runner/investigation.js';
+import { investigate, runInvestigation } from '../src/runner/investigation.js';
+import { inspectRepository } from '../src/runner/repository.js';
 import { runBaseline, type Baseline } from '../src/runner/baseline.js';
 import { ExperimentStore } from '../src/storage/experiment-store.js';
 
@@ -166,6 +168,127 @@ describe('native Omega investigation', () => {
     }
   });
 
+  it('reconciles the Omega identity after SIGKILL before the first durable checkpoint', async () => {
+    const child = spawnSync(
+      process.execPath,
+      [
+        '--import',
+        'tsx',
+        'tests/fixtures/interrupt-investigation.ts',
+        root,
+        'before-checkpoint',
+      ],
+      {
+        env: { PATH: process.env.PATH, OMEGA_TELEMETRY: '0' },
+        timeout: 12_000,
+        encoding: 'utf8',
+      },
+    );
+    expect(child.signal, child.stderr).toBe('SIGKILL');
+    expect(existsSync(join(root, 'baseline-entered'))).toBe(false);
+    const store = new ExperimentStore(
+      join(directory, '..', 'experiments.sqlite'),
+    );
+    let identity: { runId: string; omegaRunId: string };
+    try {
+      const db = new DatabaseSync(join(directory, '..', 'experiments.sqlite'), {
+        readOnly: true,
+      });
+      try {
+        identity = db
+          .prepare('SELECT runId, omegaRunId FROM investigations')
+          .get() as typeof identity;
+      } finally {
+        db.close();
+      }
+      expect(store.investigations().get(identity.runId)?.omegaRunId).toBe(
+        identity.omegaRunId,
+      );
+    } finally {
+      store.close();
+    }
+    const verify = vi.fn(() => baseline(reportText(1)));
+    const options = { root, directory, baseline: verify };
+    expect(
+      await runInvestigation(options, { mode: 'status', id: identity.runId }),
+    ).toMatchObject({ checkpoint: null, report: null });
+    expect(experimentCount()).toBe(0);
+    const report = await runInvestigation(options, {
+      mode: 'resume',
+      id: identity.omegaRunId,
+    });
+    expect(report).toMatchObject({
+      experimentId: identity.runId,
+      runId: identity.runId,
+      workflowRunId: expect.any(String),
+      outcome: 'complete',
+    });
+    expect(report.workflowRunId).not.toBe(identity.omegaRunId);
+    const actualId = String(report.workflowRunId);
+    expect(
+      await runInvestigation(options, { mode: 'status', id: actualId }),
+    ).toMatchObject({
+      omegaRunId: actualId,
+      report,
+      checkpoint: { status: 'succeeded' },
+    });
+    expect(
+      await runInvestigation(options, { mode: 'resume', id: identity.runId }),
+    ).toEqual(report);
+    expect(verify).toHaveBeenCalledOnce();
+    expect(experimentCount()).toBe(1);
+  }, 20_000);
+
+  it('treats otherwise valid but incomplete LCOV as inconclusive', async () => {
+    writeFileSync(
+      join(root, 'src', 'unmeasured.ts'),
+      'export const unmeasured = 2;',
+    );
+    const report = await runInvestigation(
+      { root, directory, baseline: () => baseline(reportText(1)) },
+      { mode: 'start' },
+    );
+    expect(report).toMatchObject({
+      outcome: 'inconclusive',
+      coverage: { missing: ['src/unmeasured.ts'] },
+      candidates: [],
+    });
+  });
+
+  it('rejects recursive public execution and unknown investigation IDs', async () => {
+    const verify = vi.fn();
+    const options = { root, directory, baseline: verify };
+    await expect(investigate(options, { mode: 'start' })).rejects.toThrow(
+      'test subprocess',
+    );
+    await expect(
+      runInvestigation(options, { mode: 'status', id: 'unknown' }),
+    ).rejects.toThrow('Unknown investigation run ID');
+    expect(verify).not.toHaveBeenCalled();
+  });
+
+  it('rejects changed inputs before evidence can be persisted', async () => {
+    const result = () =>
+      runInvestigation(
+        {
+          root,
+          directory,
+          baseline() {
+            writeFileSync(
+              join(root, fixtureSource),
+              'export const fixture = 2;',
+            );
+            return baseline(reportText(1));
+          },
+        },
+        { mode: 'start' },
+      );
+    await expect(result()).rejects.toThrow(
+      'Repository inputs changed during investigation',
+    );
+    expect(experimentCount()).toBe(0);
+  });
+
   it('resumes a SIGKILL-interrupted run from a native SQLite checkpoint, refusing changed inputs first', async () => {
     const child = spawnSync(
       process.execPath,
@@ -225,4 +348,59 @@ describe('native Omega investigation', () => {
     expect(verify).toHaveBeenCalledTimes(1);
     expect(experimentCount()).toBe(1);
   }, 20_000);
+});
+
+describe('repository inspection policy', () => {
+  it('rejects a Git failure, a non-root working directory and a project npm config', () => {
+    mkdirSync(join(root, 'src', 'nested'));
+    expect(() => inspectRepository(join(root, 'absent'))).toThrow(
+      'Could not inspect',
+    );
+    expect(() => inspectRepository(join(root, 'src', 'nested'))).toThrow(
+      'repository root',
+    );
+    writeFileSync(join(root, '.npmrc'), 'ignore-scripts=false');
+    expect(() => inspectRepository(root)).toThrow('project .npmrc');
+  });
+
+  it('rejects a non-regular input and a modified coverage script', () => {
+    const link = join(root, 'src', 'linked.ts');
+    symlinkSync(fixtureSource.split('/')[1]!, link);
+    expect(() => inspectRepository(root)).toThrow('regular files');
+    rmSync(link);
+    writeFileSync(
+      join(root, 'package.json'),
+      JSON.stringify({
+        name: 'greenwitness',
+        packageManager: 'npm@11.7.0',
+        scripts: { test: 'vitest run', 'test:coverage': 'vitest run' },
+        devDependencies: { vitest: '4' },
+      }),
+    );
+    expect(() => inspectRepository(root)).toThrow('vitest run --coverage');
+  });
+
+  it('preserves UTF-16 ordering, ignores dotenv inputs and fingerprints deletion', () => {
+    for (const file of ['a 2.ts', 'a 10.ts', 'Z.ts', 'é.ts'])
+      writeFileSync(join(root, 'src', file), 'export {};');
+    const inspected = inspectRepository(root);
+    expect(inspected.sources).toEqual([
+      'src/Z.ts',
+      'src/a 10.ts',
+      'src/a 2.ts',
+      fixtureSource,
+      'src/é.ts',
+    ]);
+    writeFileSync(
+      join(root, 'src', '.env.synthetic'),
+      'TEST_PLACEHOLDER=synthetic',
+    );
+    expect(inspectRepository(root).fingerprint).toBe(inspected.fingerprint);
+    rmSync(join(root, fixtureSource));
+    expect(inspectRepository(root)).toMatchObject({
+      dirtyInputs: true,
+      sources: inspected.sources.filter((path) => path !== fixtureSource),
+    });
+    expect(inspectRepository(root).fingerprint).not.toBe(inspected.fingerprint);
+  });
 });

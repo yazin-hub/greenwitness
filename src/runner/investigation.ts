@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import {
   createOmega,
   createWorkflowCheckpointer,
@@ -18,6 +17,7 @@ import { z } from 'zod';
 import { parseCoverage, rankCandidates } from '../experiments/coverage.js';
 import { ExperimentStore } from '../storage/experiment-store.js';
 import { runBaseline, type Baseline } from './baseline.js';
+import { openStateLock, stateRoot } from './baseline-state.js';
 import { inspectRepository } from './repository.js';
 
 export const workflowVersion = 'greenwitness-investigation-v1';
@@ -116,40 +116,43 @@ function analyze(
   }
 }
 
-type Command = { mode: 'start' } | { mode: 'resume' | 'status'; id: string };
+export type Command =
+  { mode: 'start' } | { mode: 'resume' | 'status'; id: string };
 interface InvestigationOptions {
   root: string;
   directory: string;
   baseline?: (root: string, directory: string) => Baseline | Promise<Baseline>;
   onStart?: (id: string) => void;
+  signal?: AbortSignal;
 }
 
 export async function investigate(
-  { root, directory, baseline = runBaseline, onStart }: InvestigationOptions,
+  options: InvestigationOptions,
   command: Command,
 ): Promise<JsonObject> {
   if (process.env.GREENWITNESS_BASELINE === '1' || process.env.VITEST)
     throw new Error('Investigation cannot start from a test subprocess.');
-  return runInvestigation(
-    { root, directory, baseline, ...(onStart ? { onStart } : {}) },
-    command,
-  );
+  return runInvestigation(options, command);
 }
 
 // Test integration calls this entry with a fixed fixture baseline instead of invoking npm again.
 export async function runInvestigation(
-  { root, directory, baseline = runBaseline, onStart }: InvestigationOptions,
+  {
+    root,
+    directory: stateDirectory,
+    baseline,
+    onStart,
+    signal,
+  }: InvestigationOptions,
   command: Command,
 ): Promise<JsonObject> {
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const lock = new DatabaseSync(join(directory, 'execution-lock.sqlite'));
+  const directory = stateRoot(stateDirectory, true);
+  const lock = openStateLock(directory, 'execution-lock.sqlite');
   try {
     if (command.mode !== 'status') {
       try {
         lock.exec('PRAGMA busy_timeout = 0; BEGIN IMMEDIATE');
-        const baselineLock = new DatabaseSync(
-          join(directory, 'baseline-lock.sqlite'),
-        );
+        const baselineLock = openStateLock(directory, 'baseline-lock.sqlite');
         try {
           baselineLock.exec('PRAGMA busy_timeout = 0; BEGIN IMMEDIATE');
         } finally {
@@ -243,7 +246,10 @@ export async function runInvestigation(
           description: 'Run the fixed coverage baseline.',
           execute: async () => {
             checkInputs();
-            return { ...(await baseline(root, directory)) };
+            const result = baseline
+              ? await baseline(root, directory)
+              : await runBaseline(root, directory, signal);
+            return { ...result };
           },
         });
         const stepInput = {
@@ -369,11 +375,13 @@ export async function runInvestigation(
             }),
             maxConcurrency: 1,
             onEvent(event) {
-              if (
-                event.kind === 'workflow.started' &&
-                (!prior?.omegaRunId || !latest)
-              )
-                evidence.bindOmegaRun(identity.runId, event.workflowRunId);
+              // Before a durable checkpoint, Omega can legitimately allocate a
+              // new run ID. After one exists, native recovery keeps that ID.
+              if (event.kind === 'workflow.started' && !latest)
+                evidence.bindUncheckpointedOmegaRun(
+                  identity.runId,
+                  event.workflowRunId,
+                );
             },
           },
         );

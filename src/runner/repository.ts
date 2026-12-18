@@ -1,8 +1,9 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { z } from 'zod';
+import { gitExecutable, restrictedEnvironment } from './toolchain.js';
 
 const packageSchema = z.object({
   name: z.literal('greenwitness'),
@@ -14,17 +15,10 @@ const packageSchema = z.object({
   devDependencies: z.object({ vitest: z.string() }),
 });
 
-export function restrictedEnvironment() {
-  return {
-    PATH: `${dirname(process.execPath)}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`,
-    LANG: 'C',
-    CI: 'true',
-  };
-}
-
 export function inspectRepository(root: string) {
+  const executable = gitExecutable();
   const git = (...args: string[]) => {
-    const result = spawnSync('git', args, {
+    const result = spawnSync(executable, args, {
       cwd: root,
       env: restrictedEnvironment(),
       encoding: 'utf8',
@@ -59,7 +53,8 @@ export function inspectRepository(root: string) {
         .split('\0')
         .filter(Boolean),
     ),
-  ].sort();
+    // Match Array.sort's default UTF-16 ordering without locale-dependent collation.
+  ].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const fingerprint = createHash('sha256');
   fingerprint.update(
     JSON.stringify([process.version, process.platform, process.arch]),

@@ -1,85 +1,83 @@
 import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { z } from 'zod';
-import { restrictedEnvironment } from './repository.js';
+import {
+  failedReceipt,
+  killOwnedGroup,
+  observeChild,
+  receiptSchema,
+  type Receipt,
+} from './baseline-process.js';
+import { stateRoot } from './baseline-state.js';
+import { restrictedEnvironment } from './toolchain.js';
 
-const resultSchema = z.object({
-  status: z.enum(['passed', 'failed']),
-  exitCode: z.number().nullable(),
-  signal: z.string().nullable(),
-  diagnostics: z.array(z.string()),
-});
+export type Baseline = Receipt & { reportPath: string };
 
-export type Baseline = z.infer<typeof resultSchema> & { reportPath: string };
-
-export async function runBaseline(
-  root: string,
-  stateDirectory: string,
-): Promise<Baseline> {
-  const directory = mkdtempSync(join(stateDirectory, 'baseline-'));
-  const reportPath = join(directory, 'coverage', 'lcov.info');
-  const source = import.meta.url.endsWith('.ts');
-  const worker = fileURLToPath(
-    new URL(
-      source ? './baseline-process.ts' : './baseline-process.js',
-      import.meta.url,
-    ),
-  );
-  const result = await new Promise<{
-    status: number | null;
-    signal: string | null;
-    stdout: string;
-  }>((resolve) => {
-    const child = spawn(
-      process.execPath,
-      [
-        ...(source ? ['--import', import.meta.resolve('tsx')] : []),
-        worker,
-        directory,
-      ],
-      {
-        cwd: root,
-        detached: true,
-        env: {
-          ...restrictedEnvironment(),
-          HOME: directory,
-          GREENWITNESS_BASELINE: '1',
-          NO_COLOR: '1',
-        },
-        stdio: ['ignore', 'pipe', 'ignore'],
-      },
-    );
-    const deadline = setTimeout(() => child.kill('SIGTERM'), 135_000);
-    let stdout = '';
-    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
-      stdout += chunk;
-      if (stdout.length > 64 * 1024) {
-        stdout = '';
-        child.kill('SIGTERM');
-      }
-    });
-    child.on('error', () => {
-      stdout = '';
-    });
-    child.on('close', (status, signal) => {
-      clearTimeout(deadline);
-      resolve({ status, signal, stdout });
-    });
-  });
-  if (!result.signal && result.status === 0) {
+export function supervisorReceipt(
+  result: Awaited<ReturnType<typeof observeChild>>,
+): Receipt {
+  if (result.failure) return failedReceipt(result.failure, result.signal);
+  // The worker flushes its receipt and kills its private group before the lock
+  // is released. A signal without a valid receipt is still a failed baseline.
+  if (result.signal === 'SIGKILL') {
     try {
-      return { ...resultSchema.parse(JSON.parse(result.stdout)), reportPath };
+      return receiptSchema.parse(JSON.parse(result.stdout));
     } catch {
       /* A malformed worker receipt is a baseline failure. */
     }
   }
-  return {
-    status: 'failed',
-    exitCode: null,
-    signal: result.signal,
-    diagnostics: ['Baseline supervisor did not produce a valid receipt.'],
-    reportPath,
-  };
+  return failedReceipt(
+    'Baseline supervisor did not produce a valid receipt.',
+    result.signal,
+  );
+}
+
+export async function runBaseline(
+  root: string,
+  stateDirectory: string,
+  signal?: AbortSignal,
+): Promise<Baseline> {
+  const state = stateRoot(stateDirectory);
+  const directory = mkdtempSync(join(state, 'baseline-'));
+  const reportPath = join(directory, 'coverage', 'lcov.info');
+  const source = import.meta.url.endsWith('.ts');
+  const worker = fileURLToPath(
+    new URL(
+      source ? './baseline-worker.ts' : './baseline-worker.js',
+      import.meta.url,
+    ),
+  );
+  const result = await observeChild(
+    () => {
+      const child = spawn(
+        process.execPath,
+        [...(source ? ['--import', import.meta.resolve('tsx')] : []), worker],
+        {
+          cwd: state,
+          detached: true,
+          env: {
+            ...restrictedEnvironment(),
+            HOME: directory,
+            GREENWITNESS_BASELINE: '1',
+            NO_COLOR: '1',
+          },
+          stdio: ['ignore', 'pipe', 'ignore', 'ipc'],
+        },
+      );
+      child.send({ root: resolve(root), attempt: basename(directory) });
+      return child;
+    },
+    {
+      label: 'Baseline supervisor',
+      deadlineMs: 135_000,
+      killGraceMs: 2_000,
+      outputLimit: 64 * 1024,
+      signal,
+      hardKill: (child, exited) => {
+        if (!exited) killOwnedGroup(child.pid);
+      },
+    },
+  );
+  return { ...supervisorReceipt(result), reportPath };
 }
