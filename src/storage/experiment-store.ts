@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { InvestigationStore } from './investigation-store.js';
 import { ReplayStore } from './replay-store.js';
+import { Phase7Store } from './phase7-store.js';
 import {
   experimentSchema,
   type Experiment,
@@ -59,6 +60,10 @@ export class ExperimentStore {
 
   replays(): ReplayStore {
     return new ReplayStore(this.database);
+  }
+
+  phase7(): Phase7Store {
+    return new Phase7Store(this.database);
   }
 
   close(): void {

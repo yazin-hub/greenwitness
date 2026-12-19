@@ -2,7 +2,7 @@
 
 **Your tests passed. What did they miss?**
 
-GreenWitness is a WeMakeDevs Night Shift project built with Tirion. The goal is an overnight engineering team that can challenge passing CI and produce independently verified evidence of testing gaps. The current foundation includes strict TypeScript, validated local configuration, persistent SQLite experiment storage, and a GitHub Actions pipeline for testing and SonarQube Cloud analysis. Autonomous workflows are not implemented yet.
+GreenWitness is a WeMakeDevs Night Shift project built with Tirion. The goal is an overnight engineering team that can challenge passing CI and produce independently verified evidence of testing gaps. The current foundation includes strict TypeScript, validated local configuration, persistent SQLite experiment storage, and a GitHub Actions pipeline for testing and SonarQube Cloud analysis. Phase 7 adds a supervised Engineer and a deterministic Verifier for the historical date-fns target.
 
 ## Getting started
 
@@ -18,7 +18,6 @@ npm run dev
 Startup creates the local SQLite schema if needed and exits. It does not create sample records or start agents. `GREENWITNESS_DB_PATH` defaults to `.local/experiments.sqlite` when unset or blank; relative paths resolve from the working directory. An exported variable takes precedence over `.env`. Keep custom paths under `.local/` or outside the repository, and keep any experiment data private. `node:sqlite` is bundled with Node and may emit an experimental warning on Node 25.2.1.
 
 ## Local checks
-
 
 | Command                 | Purpose                                             |
 | ----------------------- | --------------------------------------------------- |
@@ -85,6 +84,18 @@ npm run replay -- --target date-fns-isoweek --investigator tirion
 Omega supervises Tirion against four read-only files from the cached `v3.3.0` tag. The replay uses the Investigator's validated zones plus UTC. If neither of the two allowed attempts yields a valid decision, the run is inconclusive and skips the matrix. Attempt metadata and redacted final text are stored in `replay_investigator_attempts` in `.local/experiments.sqlite`.
 
 To resume an interrupted run, append `--resume <replay-id>` using the ID printed at startup. A checkpointed decision is reused; an interrupted matrix is rerun with the same zones.
+
+## Engineer and deterministic Verifier (Phase 7)
+
+```sh
+npm run greenwitness -- --target date-fns-isoweek
+```
+
+Use the same Tirion, Docker image, and populated date-fns cache as Phase 6C. To reuse a Phase 6C checkpointed Investigator decision, append `--from-replay <replay-id>`. To resume Phase 7, append `--resume <run-id>` using the ID printed at startup. Completed workflow steps are reused.
+
+The Engineer proposes an append-only change to the timezone script and/or new DST tests, with at most 150 changed lines. The Verifier checks patch applicability on both tags, then runs `bash scripts/test/tz.sh` offline as a non-root user, three times on each configuration: A (unpatched v3.3.0), B (patched v3.3.0), and C (patched v3.3.1). Only a repeatable regression on B with green A and C is accepted. A rejected result allows one revision; an inconclusive result does not.
+
+Defaults are 4 Tirion calls, 400,000 reported input tokens, and 45 minutes of elapsed wall time (including between interruption and resume). Set `GREENWITNESS_MAX_TIRION_CALLS`, `GREENWITNESS_MAX_INPUT_TOKENS`, or `GREENWITNESS_MAX_WALL_MINUTES` before starting a new run. Calls are gated before launch; token usage is only known after the child reports it, so one call can take the run over the limit. Budget stops print `budget_exceeded` and a reason. Agent and verifier evidence is stored in `.local/experiments.sqlite`; sanitized JSON and candidate `.patch` files are written to `runs/sanitized/`. Review both before sharing.
 
 ## GitHub Actions and SonarQube Cloud
 

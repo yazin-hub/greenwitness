@@ -58,6 +58,25 @@ const stepInput = {
   required: ['content'],
 };
 
+export async function checkpointedInvestigatorDecision(
+  path: string,
+  id: string,
+) {
+  const checkpoints = await SqliteWorkflowRunStore.open(path);
+  try {
+    const [latest] = await checkpoints.listByThread(id, { limit: 1 });
+    const step = latest?.run.steps.find(
+      ({ nodeId, status }) =>
+        nodeId === 'investigator' && status === 'succeeded',
+    );
+    if (latest?.workflowId !== workflowId || !step)
+      throw new Error('No checkpointed Phase 6C investigator decision.');
+    return z.object({ content: accepted }).parse(step.output).content;
+  } finally {
+    checkpoints.close();
+  }
+}
+
 export async function runTirionReplay(options: TirionReplayOptions) {
   const checkpoints = await SqliteWorkflowRunStore.open(options.checkpointPath);
   try {

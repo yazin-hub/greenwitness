@@ -19,6 +19,7 @@
     "test:coverage": "vitest run --coverage",
     "investigate": "tsx src/runner/investigate.ts",
     "replay": "tsx src/runner/replay.ts",
+    "greenwitness": "tsx src/runner/greenwitness.ts",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc -p tsconfig.json",
     "format": "prettier --write .",

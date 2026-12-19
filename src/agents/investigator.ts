@@ -151,16 +151,29 @@ interface InvestigatorOptions {
   pathsToRedact: readonly string[];
   record: (attempt: InvestigatorAttempt) => void;
   parent?: SubagentRunParent;
+  beforeCall?: () => number;
 }
 
 type Bundle = ReturnType<typeof readBundle>;
 type Envelope = z.infer<typeof resultEnvelope>;
 
-function readEnvelope(path: string): Envelope | undefined {
+export function readEnvelope(path: string): Envelope | undefined {
   const file = lstatSync(path, { throwIfNoEntry: false });
   if (file?.isFile() && file.size <= maxResultBytes)
     return resultEnvelope.safeParse(parseJson(readFileSync(path, 'utf8'))).data;
   return undefined;
+}
+
+export function completedResult(
+  finished: SubagentSessionRecord,
+  envelope: Envelope | undefined,
+): envelope is Envelope {
+  return (
+    finished.status === 'succeeded' &&
+    finished.result?.exitCode === 0 &&
+    envelope?.exit_code === 0 &&
+    envelope.outcome?.status === 'completed'
+  );
 }
 
 function validateResult(
@@ -168,12 +181,7 @@ function validateResult(
   envelope: Envelope | undefined,
   redact: (text: string) => string,
 ): InvestigatorResult {
-  if (
-    finished.status !== 'succeeded' ||
-    finished.result?.exitCode !== 0 ||
-    envelope?.exit_code !== 0 ||
-    envelope.outcome?.status !== 'completed'
-  ) {
+  if (!completedResult(finished, envelope)) {
     return {
       status: 'inconclusive',
       reason: 'Tirion did not complete successfully.',
@@ -205,6 +213,7 @@ async function runAttempt(
   bundle: Bundle,
   attempt: number,
 ): Promise<InvestigatorResult> {
+  const limit = Math.min(timeoutMs, options.beforeCall?.() ?? timeoutMs);
   const start = performance.now();
   const directory = mkdtempSync(join(options.workspace, 'investigator-'));
   const resultFile = join(directory, 'result.json');
@@ -213,7 +222,7 @@ async function runAttempt(
   const sandbox = new LocalSandbox({
     mode: 'local',
     root: directory,
-    timeoutMs,
+    timeoutMs: limit,
     antiLeak: { readOnlyPaths: bundle.map(({ file }) => `evidence/${file}`) },
   });
   let envelope: Envelope | undefined;
@@ -235,7 +244,7 @@ async function runAttempt(
         runtime: 'code-agent',
         command: 'tirion',
         cwd: 'evidence',
-        timeoutMs,
+        timeoutMs: limit,
         args: [
           '--prompt',
           investigatorPromptV1.text,
@@ -244,7 +253,9 @@ async function runAttempt(
           '--result-file',
           resultFile,
           '--timeout',
-          String(timeoutSeconds),
+          String(
+            Math.min(timeoutSeconds, Math.max(1, Math.floor(limit / 1_000))),
+          ),
           '--prompt-permission-mode',
           'fail-on-ask',
         ],

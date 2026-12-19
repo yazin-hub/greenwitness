@@ -26,7 +26,7 @@ export function parseEnvironment(
   return { databasePath: result.data.trim() || defaultDatabasePath };
 }
 
-export function loadEnvironment(): EnvironmentConfig {
+export function loadLocalEnv(): void {
   try {
     loadEnvFile();
   } catch (error) {
@@ -38,6 +38,9 @@ export function loadEnvironment(): EnvironmentConfig {
       throw new ConfigurationError('Could not load the local .env file.');
     }
   }
+}
 
+export function loadEnvironment(): EnvironmentConfig {
+  loadLocalEnv();
   return parseEnvironment(process.env);
 }

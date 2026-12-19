@@ -87,7 +87,7 @@ export async function replayCli(
   }
 }
 
-function localReplayInputs(
+export function localReplayInputs(
   root: string,
   home: string,
   execute: Execute,
@@ -213,27 +213,34 @@ type Launch = (
 
 export function processExecutor(
   home: string,
-  tools = { git: gitExecutable(), docker: dockerExecutable() },
+  tools: { git: string; docker: string; tar?: string } = {
+    git: gitExecutable(),
+    docker: dockerExecutable(),
+  },
   launch: Launch = spawnSync,
 ): Execute {
   return (tool, args, timeout) => {
-    const result = launch(tools[tool], [...args], {
-      encoding: 'utf8',
-      shell: false,
-      timeout,
-      killSignal: 'SIGKILL',
-      maxBuffer: 2 * 1024 * 1024,
-      env: {
-        ...restrictedEnvironment(),
-        ...(tool === 'git'
-          ? {
-              GIT_CONFIG_NOSYSTEM: '1',
-              GIT_CONFIG_GLOBAL: '/dev/null',
-              GIT_TERMINAL_PROMPT: '0',
-            }
-          : { HOME: home }),
+    const result = launch(
+      tool === 'tar' ? (tools.tar ?? '/usr/bin/tar') : tools[tool],
+      [...args],
+      {
+        encoding: 'utf8',
+        shell: false,
+        timeout,
+        killSignal: 'SIGKILL',
+        maxBuffer: 2 * 1024 * 1024,
+        env: {
+          ...restrictedEnvironment(),
+          ...(tool === 'git'
+            ? {
+                GIT_CONFIG_NOSYSTEM: '1',
+                GIT_CONFIG_GLOBAL: '/dev/null',
+                GIT_TERMINAL_PROMPT: '0',
+              }
+            : { HOME: home }),
+        },
       },
-    });
+    );
     const timedOut =
       result.error &&
       'code' in result.error &&

@@ -18,7 +18,7 @@ USER node
 RUN npm ci --ignore-scripts --no-audit --no-fund && test -f node_modules/vitest/vitest.mjs
 `;
 
-export type Tool = 'git' | 'docker';
+export type Tool = 'git' | 'docker' | 'tar';
 export interface ProcessResult {
   exitCode: number | null;
   output: string;
@@ -32,6 +32,18 @@ export type Execute = (
 ) => ProcessResult;
 
 export function testArgs(id: string, name: string, tz: string, file: string) {
+  return [
+    ...isolatedTestArgs(name, tz),
+    id,
+    'npx',
+    '--no-install',
+    'vitest',
+    'run',
+    file,
+  ];
+}
+
+export function isolatedTestArgs(name: string, tz?: string) {
   return [
     'run',
     '--rm',
@@ -53,8 +65,7 @@ export function testArgs(id: string, name: string, tz: string, file: string) {
     'ALL',
     '--security-opt',
     'no-new-privileges',
-    '-e',
-    `TZ=${tz}`,
+    ...(tz === undefined ? [] : ['-e', `TZ=${tz}`]),
     // Prevent Docker's client config from injecting credential-bearing proxy URLs.
     ...[
       'HTTP_PROXY',
@@ -63,16 +74,10 @@ export function testArgs(id: string, name: string, tz: string, file: string) {
       'NO_PROXY',
       'ALL_PROXY',
     ].flatMap((key) => ['-e', `${key}=`, '-e', `${key.toLowerCase()}=`]),
-    id,
-    'npx',
-    '--no-install',
-    'vitest',
-    'run',
-    file,
   ];
 }
 
-function imageDigest(output: string) {
+export function imageDigest(output: string) {
   const json: unknown = JSON.parse(output);
   if (Array.isArray(json))
     for (const reference of json) {
