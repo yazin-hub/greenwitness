@@ -1,0 +1,862 @@
+{
+  "status": "inconclusive",
+  "reason": "baseline_not_green",
+  "route": "report",
+  "decision": {
+    "timeZones": [
+      "America/New_York",
+      "Australia/Sydney",
+      "Australia/Lord_Howe"
+    ],
+    "rationale": "Run the suite in New York to catch the truncation bug: the 2016 May cases cross spring-forward from the ISO week-year start, making the elapsed time one hour short of a whole number of weeks. Sydney exercises the opposite seasonal shift for those dates, and Lord Howe checks a 30-minute DST shift. CI does not explicitly run this suite in multiple time zones.",
+    "evidence": [
+      {
+        "file": ".github/workflows/node_tests.yaml",
+        "observation": "The matrix varies Node versions, not TZ; the Vitest step sets no explicit TZ."
+      },
+      {
+        "file": "scripts/test/tz.sh",
+        "observation": "Explicit TZ settings apply to other test scripts, not the getISOWeek suite."
+      },
+      {
+        "file": "src/getISOWeek/index.ts",
+        "observation": "The code divides elapsed milliseconds between ISO week boundaries by a fixed week length and truncates, despite the comment about rounding across DST."
+      },
+      {
+        "file": "src/getISOWeek/test.ts",
+        "observation": "The May 1, 2, and 31, 2016 assertions construct dates in local time."
+      }
+    ]
+  },
+  "replay": {
+    "id": "13b4a240-6aef-448d-a360-fcc57760b7a2",
+    "target": {
+      "id": "date-fns-isoweek",
+      "repo": "https://github.com/date-fns/date-fns",
+      "versions": {
+        "buggy": {
+          "tag": "v3.3.0",
+          "sha": "3e4af151a9e31cb400f0b95f5ccbf5cac6bc081b"
+        },
+        "fixed": {
+          "tag": "v3.3.1",
+          "sha": "35c18587805aa0e8cc780c87ebd2f961dcfe8a76"
+        }
+      },
+      "fix": "29394724f78d2c0ff23b3c6a9c93965eb5b0ac66",
+      "testFile": "src/getISOWeek/test.ts",
+      "zones": [
+        "UTC",
+        "America/New_York",
+        "Australia/Sydney",
+        "Australia/Lord_Howe"
+      ],
+      "repeats": 3,
+      "image": "node:20-bookworm-slim"
+    },
+    "imageDigest": "sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+    "runs": [
+      {
+        "version": "buggy",
+        "tag": "v3.3.0",
+        "sha": "3e4af151a9e31cb400f0b95f5ccbf5cac6bc081b",
+        "tz": "UTC",
+        "repeat": 1,
+        "exitCode": 0,
+        "durationMs": 1730,
+        "startedAt": "2026-12-19T21:35:50.146Z",
+        "finishedAt": "2026-12-19T21:35:51.898Z",
+        "imageDigest": "sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+        "testImageId": "sha256:3c62b3a050a20838173d6b7f72756f6cb626e2cd756a8a1bc4d4f82f9e44b070",
+        "outcome": "pass",
+        "output": [
+          "The CJS build of Vite's Node API is deprecated. See https://vitejs.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.",
+          " RUN  v0.34.6 [home]/replay",
+          " ✓ src/getISOWeek/test.ts  (9 tests) 2ms",
+          " Test Files  1 passed (1)",
+          "      Tests  9 passed (9)",
+          "   Start at  21:35:51",
+          "   Duration  238ms (transform 42ms, setup 0ms, collect 42ms, tests 2ms, environment 0ms, prepare 40ms)"
+        ]
+      },
+      {
+        "version": "buggy",
+        "tag": "v3.3.0",
+        "sha": "3e4af151a9e31cb400f0b95f5ccbf5cac6bc081b",
+        "tz": "UTC",
+        "repeat": 2,
+        "exitCode": 0,
+        "durationMs": 1180,
+        "startedAt": "2026-12-19T21:35:51.953Z",
+        "finishedAt": "2026-12-19T21:35:53.133Z",
+        "imageDigest": "sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+        "testImageId": "sha256:3c62b3a050a20838173d6b7f72756f6cb626e2cd756a8a1bc4d4f82f9e44b070",
+        "outcome": "pass",
+        "output": [
+          "The CJS build of Vite's Node API is deprecated. See https://vitejs.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.",
+          " RUN  v0.34.6 [home]/replay",
+          " ✓ src/getISOWeek/test.ts  (9 tests) 3ms",
+          " Test Files  1 passed (1)",
+          "      Tests  9 passed (9)",
+          "   Start at  21:35:52",
+          "   Duration  271ms (transform 68ms, setup 0ms, collect 68ms, tests 3ms, environment 0ms, prepare 54ms)"
+        ]
+      },
+      {
+        "version": "buggy",
+        "tag": "v3.3.0",
+        "sha": "3e4af151a9e31cb400f0b95f5ccbf5cac6bc081b",
+        "tz": "UTC",
+        "repeat": 3,
+        "exitCode": 0,
+        "durationMs": 850,
+        "startedAt": "2026-12-19T21:35:53.134Z",
+        "finishedAt": "2026-12-19T21:35:53.985Z",
+        "imageDigest": "sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+        "testImageId": "sha256:3c62b3a050a20838173d6b7f72756f6cb626e2cd756a8a1bc4d4f82f9e44b070",
+        "outcome": "pass",
+        "output": [
+          "The CJS build of Vite's Node API is deprecated. See https://vitejs.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.",
+          " RUN  v0.34.6 [home]/replay",
+          " ✓ src/getISOWeek/test.ts  (9 tests) 3ms",
+          " Test Files  1 passed (1)",
+          "      Tests  9 passed (9)",
+          "   Start at  21:35:53",
+          "   Duration  229ms (transform 55ms, setup 0ms, collect 56ms, tests 3ms, environment 0ms, prepare 40ms)"
+        ]
+      },
+      {
+        "version": "buggy",
+        "tag": "v3.3.0",
+        "sha": "3e4af151a9e31cb400f0b95f5ccbf5cac6bc081b",
+        "tz": "America/New_York",
+        "repeat": 1,
+        "exitCode": 1,
+        "durationMs": 963,
+        "startedAt": "2026-12-19T21:35:53.985Z",
+        "finishedAt": "2026-12-19T21:35:54.948Z",
+        "imageDigest": "sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+        "testImageId": "sha256:3c62b3a050a20838173d6b7f72756f6cb626e2cd756a8a1bc4d4f82f9e44b070",
+        "outcome": "fail",
+        "output": [
+          "       |       ^",
+          "     37|     });",
+          "     38|",
+          "⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/4]⎯",
+          " FAIL  src/getISOWeek/test.ts > getISOWeek > edge cases > properly works with negative numbers",
+          "AssertionError: expected 28 to be 29 // Object.is equality",
+          "- Expected",
+          "+ Received",
+          "- 29",
+          "+ 28",
+          " ❯ src/getISOWeek/test.ts:40:59",
+          "     38|",
+          "     39|     it(\"properly works with negative numbers\", () => {",
+          "     40|       expect(getISOWeek(new Date(2014, 6 /* Jul */, 14))).toBe(29);",
+          "       |                                                           ^",
+          "     41|       expect(getISOWeek(new Date(-2014, 6 /* Jul */, 14))).toBe(29);",
+          "     42|     });",
+          "⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/4]⎯",
+          " RUN  v0.34.6 [home]/replay",
+          " ❯ src/getISOWeek/test.ts  (9 tests | 4 failed) 12ms",
+          "   ❯ src/getISOWeek/test.ts > getISOWeek > edge cases > returns the ISO week at 1 May 2016",
+          "     → The expression evaluated to a falsy value:",
+          "  it(\"returns the ISO week at 1 May 2016\", () => {",
+          "   const result = getISOWeek(new Date(2016, 4 /* May */, 1));",
+          "   assert(result === 17);",
+          "  })",
+          "   ❯ src/getISOWeek/test.ts > getISOWeek > edge cases > returns the ISO week at 2 May 2016",
+          "     → The expression evaluated to a falsy value:",
+          "  it(\"returns the ISO week at 2 May 2016\", () => {",
+          "  const result = getISOWeek(new Date(2016, 4 /* May */, 2));",
+          "  assert(result === 18);",
+          "  })",
+          "   ❯ src/getISOWeek/test.ts > getISOWeek > edge cases > returns the ISO week at 31 May 2016",
+          "     → false == true",
+          "   ❯ src/getISOWeek/test.ts > getISOWeek > edge cases > properly works with negative numbers",
+          "     → expected 28 to be 29 // Object.is equality",
+          " Test Files  1 failed (1)",
+          "      Tests  4 failed | 5 passed (9)",
+          "   Start at  16:35:54",
+          "   Duration  276ms (transform 54ms, setup 0ms, collect 55ms, tests 12ms, environment 0ms, prepare 44ms)"
+        ]
+      },
+      {
+        "version": "buggy",
+        "tag": "v3.3.0",
+        "sha": "3e4af151a9e31cb400f0b95f5ccbf5cac6bc081b",
+        "tz": "America/New_York",
+        "repeat": 2,
+        "exitCode": 1,
+        "durationMs": 814,
+        "startedAt": "2026-12-19T21:35:54.951Z",
+        "finishedAt": "2026-12-19T21:35:55.764Z",
+        "imageDigest": "sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+        "testImageId": "sha256:3c62b3a050a20838173d6b7f72756f6cb626e2cd756a8a1bc4d4f82f9e44b070",
+        "outcome": "fail",
+        "output": [
+          "       |       ^",
+          "     37|     });",
+          "     38|",
+          "⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/4]⎯",
+          " FAIL  src/getISOWeek/test.ts > getISOWeek > edge cases > properly works with negative numbers",
+          "AssertionError: expected 28 to be 29 // Object.is equality",
+          "- Expected",
+          "+ Received",
+          "- 29",
+          "+ 28",
+          " ❯ src/getISOWeek/test.ts:40:59",
+          "     38|",
+          "     39|     it(\"properly works with negative numbers\", () => {",
+          "     40|       expect(getISOWeek(new Date(2014, 6 /* Jul */, 14))).toBe(29);",
+          "       |                                                           ^",
+          "     41|       expect(getISOWeek(new Date(-2014, 6 /* Jul */, 14))).toBe(29);",
+          "     42|     });",
+          "⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/4]⎯",
+          " RUN  v0.34.6 [home]/replay",
+          " ❯ src/getISOWeek/test.ts  (9 tests | 4 failed) 11ms",
+          "   ❯ src/getISOWeek/test.ts > getISOWeek > edge cases > returns the ISO week at 1 May 2016",
+          "     → The expression evaluated to a falsy value:",
+          "  it(\"returns the ISO week at 1 May 2016\", () => {",
+          "   const result = getISOWeek(new Date(2016, 4 /* May */, 1));",
+          "   assert(result === 17);",
+          "  })",
+          "   ❯ src/getISOWeek/test.ts > getISOWeek > edge cases > returns the ISO week at 2 May 2016",
+          "     → The expression evaluated to a falsy value:",
+          "  it(\"returns the ISO week at 2 May 2016\", () => {",
+          "  const result = getISOWeek(new Date(2016, 4 /* May */, 2));",
+          "  assert(result === 18);",
+          "  })",
+          "   ❯ src/getISOWeek/test.ts > getISOWeek > edge cases > returns the ISO week at 31 May 2016",
+          "     → false == true",
+          "   ❯ src/getISOWeek/test.ts > getISOWeek > edge cases > properly works with negative numbers",
+          "     → expected 28 to be 29 // Object.is equality",
+          " Test Files  1 failed (1)",
+          "      Tests  4 failed | 5 passed (9)",
+          "   Start at  16:35:55",
+          "   Duration  226ms (transform 46ms, setup 0ms, collect 46ms, tests 11ms, environment 0ms, prepare 36ms)"
+        ]
+      },
+      {
+        "version": "buggy",
+        "tag": "v3.3.0",
+        "sha": "3e4af151a9e31cb400f0b95f5ccbf5cac6bc081b",
+        "tz": "America/New_York",
+        "repeat": 3,
+        "exitCode": 1,
+        "durationMs": 761,
+        "startedAt": "2026-12-19T21:35:55.768Z",
+        "finishedAt": "2026-12-19T21:35:56.529Z",
+        "imageDigest": "sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+        "testImageId": "sha256:3c62b3a050a20838173d6b7f72756f6cb626e2cd756a8a1bc4d4f82f9e44b070",
+        "outcome": "fail",
+        "output": [
+          "       |       ^",
+          "     37|     });",
+          "     38|",
+          "⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/4]⎯",
+          " FAIL  src/getISOWeek/test.ts > getISOWeek > edge cases > properly works with negative numbers",
+          "AssertionError: expected 28 to be 29 // Object.is equality",
+          "- Expected",
+          "+ Received",
+          "- 29",
+          "+ 28",
+          " ❯ src/getISOWeek/test.ts:40:59",
+          "     38|",
+          "     39|     it(\"properly works with negative numbers\", () => {",
+          "     40|       expect(getISOWeek(new Date(2014, 6 /* Jul */, 14))).toBe(29);",
+          "       |                                                           ^",
+          "     41|       expect(getISOWeek(new Date(-2014, 6 /* Jul */, 14))).toBe(29);",
+          "     42|     });",
+          "⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/4]⎯",
+          " RUN  v0.34.6 [home]/replay",
+          " ❯ src/getISOWeek/test.ts  (9 tests | 4 failed) 11ms",
+          "   ❯ src/getISOWeek/test.ts > getISOWeek > edge cases > returns the ISO week at 1 May 2016",
+          "     → The expression evaluated to a falsy value:",
+          "  it(\"returns the ISO week at 1 May 2016\", () => {",
+          "   const result = getISOWeek(new Date(2016, 4 /* May */, 1));",
+          "   assert(result === 17);",
+          "  })",
+          "   ❯ src/getISOWeek/test.ts > getISOWeek > edge cases > returns the ISO week at 2 May 2016",
+          "     → The expression evaluated to a falsy value:",
+          "  it(\"returns the ISO week at 2 May 2016\", () => {",
+          "  const result = getISOWeek(new Date(2016, 4 /* May */, 2));",
+          "  assert(result === 18);",
+          "  })",
+          "   ❯ src/getISOWeek/test.ts > getISOWeek > edge cases > returns the ISO week at 31 May 2016",
+          "     → false == true",
+          "   ❯ src/getISOWeek/test.ts > getISOWeek > edge cases > properly works with negative numbers",
+          "     → expected 28 to be 29 // Object.is equality",
+          " Test Files  1 failed (1)",
+          "      Tests  4 failed | 5 passed (9)",
+          "   Start at  16:35:56",
+          "   Duration  221ms (transform 47ms, setup 0ms, collect 46ms, tests 11ms, environment 0ms, prepare 41ms)"
+        ]
+      },
+      {
+        "version": "buggy",
+        "tag": "v3.3.0",
+        "sha": "3e4af151a9e31cb400f0b95f5ccbf5cac6bc081b",
+        "tz": "Australia/Sydney",
+        "repeat": 1,
+        "exitCode": 0,
+        "durationMs": 729,
+        "startedAt": "2026-12-19T21:35:56.530Z",
+        "finishedAt": "2026-12-19T21:35:57.259Z",
+        "imageDigest": "sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+        "testImageId": "sha256:3c62b3a050a20838173d6b7f72756f6cb626e2cd756a8a1bc4d4f82f9e44b070",
+        "outcome": "pass",
+        "output": [
+          "The CJS build of Vite's Node API is deprecated. See https://vitejs.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.",
+          " RUN  v0.34.6 [home]/replay",
+          " ✓ src/getISOWeek/test.ts  (9 tests) 2ms",
+          " Test Files  1 passed (1)",
+          "      Tests  9 passed (9)",
+          "   Start at  08:35:57",
+          "   Duration  208ms (transform 50ms, setup 0ms, collect 51ms, tests 2ms, environment 0ms, prepare 36ms)"
+        ]
+      },
+      {
+        "version": "buggy",
+        "tag": "v3.3.0",
+        "sha": "3e4af151a9e31cb400f0b95f5ccbf5cac6bc081b",
+        "tz": "Australia/Sydney",
+        "repeat": 2,
+        "exitCode": 0,
+        "durationMs": 1261,
+        "startedAt": "2026-12-19T21:35:57.263Z",
+        "finishedAt": "2026-12-19T21:35:58.524Z",
+        "imageDigest": "sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+        "testImageId": "sha256:3c62b3a050a20838173d6b7f72756f6cb626e2cd756a8a1bc4d4f82f9e44b070",
+        "outcome": "pass",
+        "output": [
+          "The CJS build of Vite's Node API is deprecated. See https://vitejs.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.",
+          " RUN  v0.34.6 [home]/replay",
+          " ✓ src/getISOWeek/test.ts  (9 tests) 2ms",
+          " Test Files  1 passed (1)",
+          "      Tests  9 passed (9)",
+          "   Start at  08:35:58",
+          "   Duration  223ms (transform 50ms, setup 0ms, collect 49ms, tests 2ms, environment 0ms, prepare 38ms)"
+        ]
+      },
+      {
+        "version": "buggy",
+        "tag": "v3.3.0",
+        "sha": "3e4af151a9e31cb400f0b95f5ccbf5cac6bc081b",
+        "tz": "Australia/Sydney",
+        "repeat": 3,
+        "exitCode": 0,
+        "durationMs": 954,
+        "startedAt": "2026-12-19T21:35:58.525Z",
+        "finishedAt": "2026-12-19T21:35:59.478Z",
+        "imageDigest": "sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+        "testImageId": "sha256:3c62b3a050a20838173d6b7f72756f6cb626e2cd756a8a1bc4d4f82f9e44b070",
+        "outcome": "pass",
+        "output": [
+          "The CJS build of Vite's Node API is deprecated. See https://vitejs.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.",
+          " RUN  v0.34.6 [home]/replay",
+          " ✓ src/getISOWeek/test.ts  (9 tests) 2ms",
+          " Test Files  1 passed (1)",
+          "      Tests  9 passed (9)",
+          "   Start at  08:35:59",
+          "   Duration  253ms (transform 58ms, setup 0ms, collect 55ms, tests 2ms, environment 0ms, prepare 52ms)"
+        ]
+      },
+      {
+        "version": "buggy",
+        "tag": "v3.3.0",
+        "sha": "3e4af151a9e31cb400f0b95f5ccbf5cac6bc081b",
+        "tz": "Australia/Lord_Howe",
+        "repeat": 1,
+        "exitCode": 0,
+        "durationMs": 1028,
+        "startedAt": "2026-12-19T21:35:59.483Z",
+        "finishedAt": "2026-12-19T21:36:00.510Z",
+        "imageDigest": "sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+        "testImageId": "sha256:3c62b3a050a20838173d6b7f72756f6cb626e2cd756a8a1bc4d4f82f9e44b070",
+        "outcome": "pass",
+        "output": [
+          "The CJS build of Vite's Node API is deprecated. See https://vitejs.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.",
+          " RUN  v0.34.6 [home]/replay",
+          " ✓ src/getISOWeek/test.ts  (9 tests) 2ms",
+          " Test Files  1 passed (1)",
+          "      Tests  9 passed (9)",
+          "   Start at  08:36:00",
+          "   Duration  253ms (transform 55ms, setup 0ms, collect 52ms, tests 2ms, environment 0ms, prepare 49ms)"
+        ]
+      },
+      {
+        "version": "buggy",
+        "tag": "v3.3.0",
+        "sha": "3e4af151a9e31cb400f0b95f5ccbf5cac6bc081b",
+        "tz": "Australia/Lord_Howe",
+        "repeat": 2,
+        "exitCode": 0,
+        "durationMs": 746,
+        "startedAt": "2026-12-19T21:36:00.512Z",
+        "finishedAt": "2026-12-19T21:36:01.258Z",
+        "imageDigest": "sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+        "testImageId": "sha256:3c62b3a050a20838173d6b7f72756f6cb626e2cd756a8a1bc4d4f82f9e44b070",
+        "outcome": "pass",
+        "output": [
+          "The CJS build of Vite's Node API is deprecated. See https://vitejs.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.",
+          " RUN  v0.34.6 [home]/replay",
+          " ✓ src/getISOWeek/test.ts  (9 tests) 2ms",
+          " Test Files  1 passed (1)",
+          "      Tests  9 passed (9)",
+          "   Start at  08:36:01",
+          "   Duration  232ms (transform 51ms, setup 0ms, collect 51ms, tests 2ms, environment 0ms, prepare 37ms)"
+        ]
+      },
+      {
+        "version": "buggy",
+        "tag": "v3.3.0",
+        "sha": "3e4af151a9e31cb400f0b95f5ccbf5cac6bc081b",
+        "tz": "Australia/Lord_Howe",
+        "repeat": 3,
+        "exitCode": 0,
+        "durationMs": 674,
+        "startedAt": "2026-12-19T21:36:01.258Z",
+        "finishedAt": "2026-12-19T21:36:01.932Z",
+        "imageDigest": "sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+        "testImageId": "sha256:3c62b3a050a20838173d6b7f72756f6cb626e2cd756a8a1bc4d4f82f9e44b070",
+        "outcome": "pass",
+        "output": [
+          "The CJS build of Vite's Node API is deprecated. See https://vitejs.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.",
+          " RUN  v0.34.6 [home]/replay",
+          " ✓ src/getISOWeek/test.ts  (9 tests) 2ms",
+          " Test Files  1 passed (1)",
+          "      Tests  9 passed (9)",
+          "   Start at  08:36:01",
+          "   Duration  208ms (transform 45ms, setup 0ms, collect 49ms, tests 2ms, environment 0ms, prepare 39ms)"
+        ]
+      },
+      {
+        "version": "fixed",
+        "tag": "v3.3.1",
+        "sha": "35c18587805aa0e8cc780c87ebd2f961dcfe8a76",
+        "tz": "UTC",
+        "repeat": 1,
+        "exitCode": 0,
+        "durationMs": 1173,
+        "startedAt": "2026-12-19T21:36:35.899Z",
+        "finishedAt": "2026-12-19T21:36:37.072Z",
+        "imageDigest": "sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+        "testImageId": "sha256:24fbe24b043bab3c81ff3d149d685466a705c23042041261040b371efbd3c25b",
+        "outcome": "pass",
+        "output": [
+          "The CJS build of Vite's Node API is deprecated. See https://vitejs.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.",
+          " RUN  v1.2.1 [home]/replay",
+          " ✓ src/getISOWeek/test.ts  (9 tests) 2ms",
+          " Test Files  1 passed (1)",
+          "      Tests  9 passed (9)",
+          "   Start at  21:36:36",
+          "   Duration  216ms (transform 50ms, setup 0ms, collect 50ms, tests 2ms, environment 0ms, prepare 41ms)"
+        ]
+      },
+      {
+        "version": "fixed",
+        "tag": "v3.3.1",
+        "sha": "35c18587805aa0e8cc780c87ebd2f961dcfe8a76",
+        "tz": "UTC",
+        "repeat": 2,
+        "exitCode": 0,
+        "durationMs": 683,
+        "startedAt": "2026-12-19T21:36:37.073Z",
+        "finishedAt": "2026-12-19T21:36:37.756Z",
+        "imageDigest": "sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+        "testImageId": "sha256:24fbe24b043bab3c81ff3d149d685466a705c23042041261040b371efbd3c25b",
+        "outcome": "pass",
+        "output": [
+          "The CJS build of Vite's Node API is deprecated. See https://vitejs.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.",
+          " RUN  v1.2.1 [home]/replay",
+          " ✓ src/getISOWeek/test.ts  (9 tests) 2ms",
+          " Test Files  1 passed (1)",
+          "      Tests  9 passed (9)",
+          "   Start at  21:36:37",
+          "   Duration  207ms (transform 48ms, setup 0ms, collect 48ms, tests 2ms, environment 0ms, prepare 45ms)"
+        ]
+      },
+      {
+        "version": "fixed",
+        "tag": "v3.3.1",
+        "sha": "35c18587805aa0e8cc780c87ebd2f961dcfe8a76",
+        "tz": "UTC",
+        "repeat": 3,
+        "exitCode": 0,
+        "durationMs": 659,
+        "startedAt": "2026-12-19T21:36:37.757Z",
+        "finishedAt": "2026-12-19T21:36:38.416Z",
+        "imageDigest": "sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+        "testImageId": "sha256:24fbe24b043bab3c81ff3d149d685466a705c23042041261040b371efbd3c25b",
+        "outcome": "pass",
+        "output": [
+          "The CJS build of Vite's Node API is deprecated. See https://vitejs.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.",
+          " RUN  v1.2.1 [home]/replay",
+          " ✓ src/getISOWeek/test.ts  (9 tests) 2ms",
+          " Test Files  1 passed (1)",
+          "      Tests  9 passed (9)",
+          "   Start at  21:36:38",
+          "   Duration  193ms (transform 46ms, setup 0ms, collect 45ms, tests 2ms, environment 0ms, prepare 36ms)"
+        ]
+      },
+      {
+        "version": "fixed",
+        "tag": "v3.3.1",
+        "sha": "35c18587805aa0e8cc780c87ebd2f961dcfe8a76",
+        "tz": "America/New_York",
+        "repeat": 1,
+        "exitCode": 0,
+        "durationMs": 660,
+        "startedAt": "2026-12-19T21:36:38.416Z",
+        "finishedAt": "2026-12-19T21:36:39.076Z",
+        "imageDigest": "sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+        "testImageId": "sha256:24fbe24b043bab3c81ff3d149d685466a705c23042041261040b371efbd3c25b",
+        "outcome": "pass",
+        "output": [
+          "The CJS build of Vite's Node API is deprecated. See https://vitejs.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.",
+          " RUN  v1.2.1 [home]/replay",
+          " ✓ src/getISOWeek/test.ts  (9 tests) 2ms",
+          " Test Files  1 passed (1)",
+          "      Tests  9 passed (9)",
+          "   Start at  16:36:38",
+          "   Duration  192ms (transform 43ms, setup 0ms, collect 41ms, tests 2ms, environment 0ms, prepare 40ms)"
+        ]
+      },
+      {
+        "version": "fixed",
+        "tag": "v3.3.1",
+        "sha": "35c18587805aa0e8cc780c87ebd2f961dcfe8a76",
+        "tz": "America/New_York",
+        "repeat": 2,
+        "exitCode": 0,
+        "durationMs": 650,
+        "startedAt": "2026-12-19T21:36:39.077Z",
+        "finishedAt": "2026-12-19T21:36:39.727Z",
+        "imageDigest": "sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+        "testImageId": "sha256:24fbe24b043bab3c81ff3d149d685466a705c23042041261040b371efbd3c25b",
+        "outcome": "pass",
+        "output": [
+          "The CJS build of Vite's Node API is deprecated. See https://vitejs.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.",
+          " RUN  v1.2.1 [home]/replay",
+          " ✓ src/getISOWeek/test.ts  (9 tests) 2ms",
+          " Test Files  1 passed (1)",
+          "      Tests  9 passed (9)",
+          "   Start at  16:36:39",
+          "   Duration  203ms (transform 43ms, setup 0ms, collect 46ms, tests 2ms, environment 0ms, prepare 44ms)"
+        ]
+      },
+      {
+        "version": "fixed",
+        "tag": "v3.3.1",
+        "sha": "35c18587805aa0e8cc780c87ebd2f961dcfe8a76",
+        "tz": "America/New_York",
+        "repeat": 3,
+        "exitCode": 0,
+        "durationMs": 655,
+        "startedAt": "2026-12-19T21:36:39.728Z",
+        "finishedAt": "2026-12-19T21:36:40.383Z",
+        "imageDigest": "sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+        "testImageId": "sha256:24fbe24b043bab3c81ff3d149d685466a705c23042041261040b371efbd3c25b",
+        "outcome": "pass",
+        "output": [
+          "The CJS build of Vite's Node API is deprecated. See https://vitejs.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.",
+          " RUN  v1.2.1 [home]/replay",
+          " ✓ src/getISOWeek/test.ts  (9 tests) 2ms",
+          " Test Files  1 passed (1)",
+          "      Tests  9 passed (9)",
+          "   Start at  16:36:40",
+          "   Duration  181ms (transform 43ms, setup 0ms, collect 43ms, tests 2ms, environment 0ms, prepare 38ms)"
+        ]
+      },
+      {
+        "version": "fixed",
+        "tag": "v3.3.1",
+        "sha": "35c18587805aa0e8cc780c87ebd2f961dcfe8a76",
+        "tz": "Australia/Sydney",
+        "repeat": 1,
+        "exitCode": 0,
+        "durationMs": 644,
+        "startedAt": "2026-12-19T21:36:40.384Z",
+        "finishedAt": "2026-12-19T21:36:41.028Z",
+        "imageDigest": "sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+        "testImageId": "sha256:24fbe24b043bab3c81ff3d149d685466a705c23042041261040b371efbd3c25b",
+        "outcome": "pass",
+        "output": [
+          "The CJS build of Vite's Node API is deprecated. See https://vitejs.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.",
+          " RUN  v1.2.1 [home]/replay",
+          " ✓ src/getISOWeek/test.ts  (9 tests) 2ms",
+          " Test Files  1 passed (1)",
+          "      Tests  9 passed (9)",
+          "   Start at  08:36:40",
+          "   Duration  199ms (transform 53ms, setup 0ms, collect 46ms, tests 2ms, environment 0ms, prepare 44ms)"
+        ]
+      },
+      {
+        "version": "fixed",
+        "tag": "v3.3.1",
+        "sha": "35c18587805aa0e8cc780c87ebd2f961dcfe8a76",
+        "tz": "Australia/Sydney",
+        "repeat": 2,
+        "exitCode": 0,
+        "durationMs": 654,
+        "startedAt": "2026-12-19T21:36:41.028Z",
+        "finishedAt": "2026-12-19T21:36:41.682Z",
+        "imageDigest": "sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+        "testImageId": "sha256:24fbe24b043bab3c81ff3d149d685466a705c23042041261040b371efbd3c25b",
+        "outcome": "pass",
+        "output": [
+          "The CJS build of Vite's Node API is deprecated. See https://vitejs.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.",
+          " RUN  v1.2.1 [home]/replay",
+          " ✓ src/getISOWeek/test.ts  (9 tests) 2ms",
+          " Test Files  1 passed (1)",
+          "      Tests  9 passed (9)",
+          "   Start at  08:36:41",
+          "   Duration  192ms (transform 44ms, setup 0ms, collect 48ms, tests 2ms, environment 0ms, prepare 41ms)"
+        ]
+      },
+      {
+        "version": "fixed",
+        "tag": "v3.3.1",
+        "sha": "35c18587805aa0e8cc780c87ebd2f961dcfe8a76",
+        "tz": "Australia/Sydney",
+        "repeat": 3,
+        "exitCode": 0,
+        "durationMs": 793,
+        "startedAt": "2026-12-19T21:36:41.683Z",
+        "finishedAt": "2026-12-19T21:36:42.476Z",
+        "imageDigest": "sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+        "testImageId": "sha256:24fbe24b043bab3c81ff3d149d685466a705c23042041261040b371efbd3c25b",
+        "outcome": "pass",
+        "output": [
+          "The CJS build of Vite's Node API is deprecated. See https://vitejs.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.",
+          " RUN  v1.2.1 [home]/replay",
+          " ✓ src/getISOWeek/test.ts  (9 tests) 2ms",
+          " Test Files  1 passed (1)",
+          "      Tests  9 passed (9)",
+          "   Start at  08:36:42",
+          "   Duration  229ms (transform 51ms, setup 0ms, collect 50ms, tests 2ms, environment 0ms, prepare 48ms)"
+        ]
+      },
+      {
+        "version": "fixed",
+        "tag": "v3.3.1",
+        "sha": "35c18587805aa0e8cc780c87ebd2f961dcfe8a76",
+        "tz": "Australia/Lord_Howe",
+        "repeat": 1,
+        "exitCode": 0,
+        "durationMs": 722,
+        "startedAt": "2026-12-19T21:36:42.477Z",
+        "finishedAt": "2026-12-19T21:36:43.198Z",
+        "imageDigest": "sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+        "testImageId": "sha256:24fbe24b043bab3c81ff3d149d685466a705c23042041261040b371efbd3c25b",
+        "outcome": "pass",
+        "output": [
+          "The CJS build of Vite's Node API is deprecated. See https://vitejs.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.",
+          " RUN  v1.2.1 [home]/replay",
+          " ✓ src/getISOWeek/test.ts  (9 tests) 2ms",
+          " Test Files  1 passed (1)",
+          "      Tests  9 passed (9)",
+          "   Start at  08:36:43",
+          "   Duration  195ms (transform 45ms, setup 1ms, collect 40ms, tests 2ms, environment 0ms, prepare 41ms)"
+        ]
+      },
+      {
+        "version": "fixed",
+        "tag": "v3.3.1",
+        "sha": "35c18587805aa0e8cc780c87ebd2f961dcfe8a76",
+        "tz": "Australia/Lord_Howe",
+        "repeat": 2,
+        "exitCode": 0,
+        "durationMs": 656,
+        "startedAt": "2026-12-19T21:36:43.199Z",
+        "finishedAt": "2026-12-19T21:36:43.856Z",
+        "imageDigest": "sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+        "testImageId": "sha256:24fbe24b043bab3c81ff3d149d685466a705c23042041261040b371efbd3c25b",
+        "outcome": "pass",
+        "output": [
+          "The CJS build of Vite's Node API is deprecated. See https://vitejs.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.",
+          " RUN  v1.2.1 [home]/replay",
+          " ✓ src/getISOWeek/test.ts  (9 tests) 2ms",
+          " Test Files  1 passed (1)",
+          "      Tests  9 passed (9)",
+          "   Start at  08:36:43",
+          "   Duration  181ms (transform 51ms, setup 0ms, collect 48ms, tests 2ms, environment 0ms, prepare 32ms)"
+        ]
+      },
+      {
+        "version": "fixed",
+        "tag": "v3.3.1",
+        "sha": "35c18587805aa0e8cc780c87ebd2f961dcfe8a76",
+        "tz": "Australia/Lord_Howe",
+        "repeat": 3,
+        "exitCode": 0,
+        "durationMs": 663,
+        "startedAt": "2026-12-19T21:36:43.856Z",
+        "finishedAt": "2026-12-19T21:36:44.520Z",
+        "imageDigest": "sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+        "testImageId": "sha256:24fbe24b043bab3c81ff3d149d685466a705c23042041261040b371efbd3c25b",
+        "outcome": "pass",
+        "output": [
+          "The CJS build of Vite's Node API is deprecated. See https://vitejs.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.",
+          " RUN  v1.2.1 [home]/replay",
+          " ✓ src/getISOWeek/test.ts  (9 tests) 2ms",
+          " Test Files  1 passed (1)",
+          "      Tests  9 passed (9)",
+          "   Start at  08:36:44",
+          "   Duration  208ms (transform 47ms, setup 0ms, collect 46ms, tests 2ms, environment 0ms, prepare 48ms)"
+        ]
+      }
+    ],
+    "matrix": [
+      {
+        "version": "buggy",
+        "tz": "UTC",
+        "pass": 3,
+        "fail": 0,
+        "inconclusive": 0,
+        "complete": true
+      },
+      {
+        "version": "buggy",
+        "tz": "America/New_York",
+        "pass": 0,
+        "fail": 3,
+        "inconclusive": 0,
+        "complete": true
+      },
+      {
+        "version": "buggy",
+        "tz": "Australia/Sydney",
+        "pass": 3,
+        "fail": 0,
+        "inconclusive": 0,
+        "complete": true
+      },
+      {
+        "version": "buggy",
+        "tz": "Australia/Lord_Howe",
+        "pass": 3,
+        "fail": 0,
+        "inconclusive": 0,
+        "complete": true
+      },
+      {
+        "version": "fixed",
+        "tz": "UTC",
+        "pass": 3,
+        "fail": 0,
+        "inconclusive": 0,
+        "complete": true
+      },
+      {
+        "version": "fixed",
+        "tz": "America/New_York",
+        "pass": 3,
+        "fail": 0,
+        "inconclusive": 0,
+        "complete": true
+      },
+      {
+        "version": "fixed",
+        "tz": "Australia/Sydney",
+        "pass": 3,
+        "fail": 0,
+        "inconclusive": 0,
+        "complete": true
+      },
+      {
+        "version": "fixed",
+        "tz": "Australia/Lord_Howe",
+        "pass": 3,
+        "fail": 0,
+        "inconclusive": 0,
+        "complete": true
+      }
+    ],
+    "exposedZones": [
+      "America/New_York"
+    ],
+    "reproduced": true,
+    "verdict": "CI blind spot reproduced"
+  },
+  "rounds": [
+    {
+      "files": [
+        {
+          "path": "scripts/test/tz.sh",
+          "added": 11,
+          "removed": 1
+        },
+        {
+          "path": "test/dst/getISOWeek/basic.ts",
+          "added": 24,
+          "removed": 0
+        }
+      ],
+      "verification": {
+        "runs": {
+          "A": [
+            {
+              "status": "fail",
+              "output": "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  code: 'ERR_ASSERTION',\nnode:internal/modules/run_main:123\n    triggerUncaughtException(\n    ^\n+ actual - expected\n+ 'Sat Dec 31 2011 03:30:00 GMT+1400 (Samoa Daylight Time)'\n- 'Sat Dec 31 2011 03:30:00 GMT+1400 (Apia Daylight Time)'\n    at [home]/replay/test/dst/parseISO/samoa.ts:2:1204\n    at Object.<anonymous> ([home]/replay/test/dst/parseISO/samoa.ts:3:3)\n    at Module._compile (node:internal/modules/cjs/loader:1521:14)\n    at Object.F ([home]/replay/node_modules/tsx/dist/cjs/index.cjs:1:1323)\n    at Module.load (node:internal/modules/cjs/loader:1266:32)\n    at Module._load (node:internal/modules/cjs/loader:1091:12)\n    at cjsLoader (node:internal/modules/esm/translators:298:15)\n    at ModuleWrap.<anonymous> (node:internal/modules/esm/translators:240:7)\n    at ModuleJob.run (node:internal/modules/esm/module_job:325:25)\n    at async ModuleLoader.import (node:internal/modules/esm/loader:606:24) {\n  generatedMessage: true,\n  actual: 'Sat Dec 31 2011 03:30:00 GMT+1400 (Samoa Daylight Time)',\n  expected: 'Sat Dec 31 2011 03:30:00 GMT+1400 (Apia Daylight Time)',\n  operator: 'strictEqual'\n}\nNode.js v20.20.2\nRunning DST tests"
+            },
+            {
+              "status": "fail",
+              "output": "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  code: 'ERR_ASSERTION',\nnode:internal/modules/run_main:123\n    triggerUncaughtException(\n    ^\n+ actual - expected\n+ 'Sat Dec 31 2011 03:30:00 GMT+1400 (Samoa Daylight Time)'\n- 'Sat Dec 31 2011 03:30:00 GMT+1400 (Apia Daylight Time)'\n    at [home]/replay/test/dst/parseISO/samoa.ts:2:1204\n    at Object.<anonymous> ([home]/replay/test/dst/parseISO/samoa.ts:3:3)\n    at Module._compile (node:internal/modules/cjs/loader:1521:14)\n    at Object.F ([home]/replay/node_modules/tsx/dist/cjs/index.cjs:1:1323)\n    at Module.load (node:internal/modules/cjs/loader:1266:32)\n    at Module._load (node:internal/modules/cjs/loader:1091:12)\n    at cjsLoader (node:internal/modules/esm/translators:298:15)\n    at ModuleWrap.<anonymous> (node:internal/modules/esm/translators:240:7)\n    at ModuleJob.run (node:internal/modules/esm/module_job:325:25)\n    at async ModuleLoader.import (node:internal/modules/esm/loader:606:24) {\n  generatedMessage: true,\n  actual: 'Sat Dec 31 2011 03:30:00 GMT+1400 (Samoa Daylight Time)',\n  expected: 'Sat Dec 31 2011 03:30:00 GMT+1400 (Apia Daylight Time)',\n  operator: 'strictEqual'\n}\nNode.js v20.20.2\nRunning DST tests"
+            },
+            {
+              "status": "fail",
+              "output": "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  code: 'ERR_ASSERTION',\nnode:internal/modules/run_main:123\n    triggerUncaughtException(\n    ^\n+ actual - expected\n+ 'Sat Dec 31 2011 03:30:00 GMT+1400 (Samoa Daylight Time)'\n- 'Sat Dec 31 2011 03:30:00 GMT+1400 (Apia Daylight Time)'\n    at [home]/replay/test/dst/parseISO/samoa.ts:2:1204\n    at Object.<anonymous> ([home]/replay/test/dst/parseISO/samoa.ts:3:3)\n    at Module._compile (node:internal/modules/cjs/loader:1521:14)\n    at Object.F ([home]/replay/node_modules/tsx/dist/cjs/index.cjs:1:1323)\n    at Module.load (node:internal/modules/cjs/loader:1266:32)\n    at Module._load (node:internal/modules/cjs/loader:1091:12)\n    at cjsLoader (node:internal/modules/esm/translators:298:15)\n    at ModuleWrap.<anonymous> (node:internal/modules/esm/translators:240:7)\n    at ModuleJob.run (node:internal/modules/esm/module_job:325:25)\n    at async ModuleLoader.import (node:internal/modules/esm/loader:606:24) {\n  generatedMessage: true,\n  actual: 'Sat Dec 31 2011 03:30:00 GMT+1400 (Samoa Daylight Time)',\n  expected: 'Sat Dec 31 2011 03:30:00 GMT+1400 (Apia Daylight Time)',\n  operator: 'strictEqual'\n}\nNode.js v20.20.2\nRunning DST tests"
+            }
+          ],
+          "B": [
+            {
+              "status": "fail",
+              "output": "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  code: 'ERR_ASSERTION',\nnode:internal/modules/run_main:123\n    triggerUncaughtException(\n    ^\n+ actual - expected\n+ 'Sat Dec 31 2011 03:30:00 GMT+1400 (Samoa Daylight Time)'\n- 'Sat Dec 31 2011 03:30:00 GMT+1400 (Apia Daylight Time)'\n    at [home]/replay/test/dst/parseISO/samoa.ts:2:1204\n    at Object.<anonymous> ([home]/replay/test/dst/parseISO/samoa.ts:3:3)\n    at Module._compile (node:internal/modules/cjs/loader:1521:14)\n    at Object.F ([home]/replay/node_modules/tsx/dist/cjs/index.cjs:1:1323)\n    at Module.load (node:internal/modules/cjs/loader:1266:32)\n    at Module._load (node:internal/modules/cjs/loader:1091:12)\n    at cjsLoader (node:internal/modules/esm/translators:298:15)\n    at ModuleWrap.<anonymous> (node:internal/modules/esm/translators:240:7)\n    at ModuleJob.run (node:internal/modules/esm/module_job:325:25)\n    at async ModuleLoader.import (node:internal/modules/esm/loader:606:24) {\n  generatedMessage: true,\n  actual: 'Sat Dec 31 2011 03:30:00 GMT+1400 (Samoa Daylight Time)',\n  expected: 'Sat Dec 31 2011 03:30:00 GMT+1400 (Apia Daylight Time)',\n  operator: 'strictEqual'\n}\nNode.js v20.20.2\nRunning DST tests"
+            },
+            {
+              "status": "fail",
+              "output": "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  code: 'ERR_ASSERTION',\nnode:internal/modules/run_main:123\n    triggerUncaughtException(\n    ^\n+ actual - expected\n+ 'Sat Dec 31 2011 03:30:00 GMT+1400 (Samoa Daylight Time)'\n- 'Sat Dec 31 2011 03:30:00 GMT+1400 (Apia Daylight Time)'\n    at [home]/replay/test/dst/parseISO/samoa.ts:2:1204\n    at Object.<anonymous> ([home]/replay/test/dst/parseISO/samoa.ts:3:3)\n    at Module._compile (node:internal/modules/cjs/loader:1521:14)\n    at Object.F ([home]/replay/node_modules/tsx/dist/cjs/index.cjs:1:1323)\n    at Module.load (node:internal/modules/cjs/loader:1266:32)\n    at Module._load (node:internal/modules/cjs/loader:1091:12)\n    at cjsLoader (node:internal/modules/esm/translators:298:15)\n    at ModuleWrap.<anonymous> (node:internal/modules/esm/translators:240:7)\n    at ModuleJob.run (node:internal/modules/esm/module_job:325:25)\n    at async ModuleLoader.import (node:internal/modules/esm/loader:606:24) {\n  generatedMessage: true,\n  actual: 'Sat Dec 31 2011 03:30:00 GMT+1400 (Samoa Daylight Time)',\n  expected: 'Sat Dec 31 2011 03:30:00 GMT+1400 (Apia Daylight Time)',\n  operator: 'strictEqual'\n}\nNode.js v20.20.2\nRunning DST tests"
+            },
+            {
+              "status": "fail",
+              "output": "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  code: 'ERR_ASSERTION',\nnode:internal/modules/run_main:123\n    triggerUncaughtException(\n    ^\n+ actual - expected\n+ 'Sat Dec 31 2011 03:30:00 GMT+1400 (Samoa Daylight Time)'\n- 'Sat Dec 31 2011 03:30:00 GMT+1400 (Apia Daylight Time)'\n    at [home]/replay/test/dst/parseISO/samoa.ts:2:1204\n    at Object.<anonymous> ([home]/replay/test/dst/parseISO/samoa.ts:3:3)\n    at Module._compile (node:internal/modules/cjs/loader:1521:14)\n    at Object.F ([home]/replay/node_modules/tsx/dist/cjs/index.cjs:1:1323)\n    at Module.load (node:internal/modules/cjs/loader:1266:32)\n    at Module._load (node:internal/modules/cjs/loader:1091:12)\n    at cjsLoader (node:internal/modules/esm/translators:298:15)\n    at ModuleWrap.<anonymous> (node:internal/modules/esm/translators:240:7)\n    at ModuleJob.run (node:internal/modules/esm/module_job:325:25)\n    at async ModuleLoader.import (node:internal/modules/esm/loader:606:24) {\n  generatedMessage: true,\n  actual: 'Sat Dec 31 2011 03:30:00 GMT+1400 (Samoa Daylight Time)',\n  expected: 'Sat Dec 31 2011 03:30:00 GMT+1400 (Apia Daylight Time)',\n  operator: 'strictEqual'\n}\nNode.js v20.20.2\nRunning DST tests"
+            }
+          ],
+          "C": [
+            {
+              "status": "fail",
+              "output": "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  code: 'ERR_ASSERTION',\nnode:internal/modules/run_main:123\n    triggerUncaughtException(\n    ^\n+ actual - expected\n+ 'Sat Dec 31 2011 03:30:00 GMT+1400 (Samoa Daylight Time)'\n- 'Sat Dec 31 2011 03:30:00 GMT+1400 (Apia Daylight Time)'\n    at [home]/replay/test/dst/parseISO/samoa.ts:2:1204\n    at Object.<anonymous> ([home]/replay/test/dst/parseISO/samoa.ts:3:3)\n    at Module._compile (node:internal/modules/cjs/loader:1521:14)\n    at Object.F ([home]/replay/node_modules/tsx/dist/cjs/index.cjs:1:1323)\n    at Module.load (node:internal/modules/cjs/loader:1266:32)\n    at Module._load (node:internal/modules/cjs/loader:1091:12)\n    at cjsLoader (node:internal/modules/esm/translators:298:15)\n    at ModuleWrap.<anonymous> (node:internal/modules/esm/translators:240:7)\n    at ModuleJob.run (node:internal/modules/esm/module_job:325:25)\n    at async ModuleLoader.import (node:internal/modules/esm/loader:606:24) {\n  generatedMessage: true,\n  actual: 'Sat Dec 31 2011 03:30:00 GMT+1400 (Samoa Daylight Time)',\n  expected: 'Sat Dec 31 2011 03:30:00 GMT+1400 (Apia Daylight Time)',\n  operator: 'strictEqual'\n}\nNode.js v20.20.2\nRunning DST tests"
+            },
+            {
+              "status": "fail",
+              "output": "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  code: 'ERR_ASSERTION',\nnode:internal/modules/run_main:123\n    triggerUncaughtException(\n    ^\n+ actual - expected\n+ 'Sat Dec 31 2011 03:30:00 GMT+1400 (Samoa Daylight Time)'\n- 'Sat Dec 31 2011 03:30:00 GMT+1400 (Apia Daylight Time)'\n    at [home]/replay/test/dst/parseISO/samoa.ts:2:1204\n    at Object.<anonymous> ([home]/replay/test/dst/parseISO/samoa.ts:3:3)\n    at Module._compile (node:internal/modules/cjs/loader:1521:14)\n    at Object.F ([home]/replay/node_modules/tsx/dist/cjs/index.cjs:1:1323)\n    at Module.load (node:internal/modules/cjs/loader:1266:32)\n    at Module._load (node:internal/modules/cjs/loader:1091:12)\n    at cjsLoader (node:internal/modules/esm/translators:298:15)\n    at ModuleWrap.<anonymous> (node:internal/modules/esm/translators:240:7)\n    at ModuleJob.run (node:internal/modules/esm/module_job:325:25)\n    at async ModuleLoader.import (node:internal/modules/esm/loader:606:24) {\n  generatedMessage: true,\n  actual: 'Sat Dec 31 2011 03:30:00 GMT+1400 (Samoa Daylight Time)',\n  expected: 'Sat Dec 31 2011 03:30:00 GMT+1400 (Apia Daylight Time)',\n  operator: 'strictEqual'\n}\nNode.js v20.20.2\nRunning DST tests"
+            },
+            {
+              "status": "fail",
+              "output": "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  code: 'ERR_ASSERTION',\nnode:internal/modules/run_main:123\n    triggerUncaughtException(\n    ^\n+ actual - expected\n+ 'Sat Dec 31 2011 03:30:00 GMT+1400 (Samoa Daylight Time)'\n- 'Sat Dec 31 2011 03:30:00 GMT+1400 (Apia Daylight Time)'\n    at [home]/replay/test/dst/parseISO/samoa.ts:2:1204\n    at Object.<anonymous> ([home]/replay/test/dst/parseISO/samoa.ts:3:3)\n    at Module._compile (node:internal/modules/cjs/loader:1521:14)\n    at Object.F ([home]/replay/node_modules/tsx/dist/cjs/index.cjs:1:1323)\n    at Module.load (node:internal/modules/cjs/loader:1266:32)\n    at Module._load (node:internal/modules/cjs/loader:1091:12)\n    at cjsLoader (node:internal/modules/esm/translators:298:15)\n    at ModuleWrap.<anonymous> (node:internal/modules/esm/translators:240:7)\n    at ModuleJob.run (node:internal/modules/esm/module_job:325:25)\n    at async ModuleLoader.import (node:internal/modules/esm/loader:606:24) {\n  generatedMessage: true,\n  actual: 'Sat Dec 31 2011 03:30:00 GMT+1400 (Samoa Daylight Time)',\n  expected: 'Sat Dec 31 2011 03:30:00 GMT+1400 (Apia Daylight Time)',\n  operator: 'strictEqual'\n}\nNode.js v20.20.2\nRunning DST tests"
+            }
+          ],
+          "patchApplicable": true
+        },
+        "verdict": {
+          "status": "inconclusive",
+          "reason": "baseline_not_green"
+        }
+      },
+      "patchPath": "runs/sanitized/phase7-13b4a240-6aef-448d-a360-fcc57760b7a2-1.patch"
+    }
+  ],
+  "id": "13b4a240-6aef-448d-a360-fcc57760b7a2",
+  "budget": {
+    "calls": 2,
+    "inputTokens": 144529,
+    "wallMs": 279473,
+    "limits": {
+      "calls": 4,
+      "inputTokens": 400000,
+      "wallMs": 2700000
+    }
+  }
+}

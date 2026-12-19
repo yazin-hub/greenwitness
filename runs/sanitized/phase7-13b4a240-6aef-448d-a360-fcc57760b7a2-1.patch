@@ -1,0 +1,51 @@
+diff --git a/scripts/test/tz.sh b/scripts/test/tz.sh
+index 52f2218..2e65721 100755
+--- a/scripts/test/tz.sh
++++ b/scripts/test/tz.sh
+@@ -28,4 +28,14 @@ env TZ=America/St_Johns npx tsx ./test/formatRFC3339/newfoundland.ts
+ env TZ=Australia/Eucla npx tsx ./test/formatRFC3339/australia.ts
+ env TZ=Pacific/Chatham npx tsx ./test/formatRFC3339/newzealand.ts
+ env TZ=Europe/Warsaw npx tsx ./test/formatRFC3339/poland.ts
+-echo "✅ formatRFC3339 tests passed"
+\ No newline at end of file
++echo "✅ formatRFC3339 tests passed"
++
++echo "Running getISOWeek DST tests"
++get_iso_week_status=0
++for tz in America/New_York Australia/Sydney Australia/Lord_Howe; do
++  env TZ="$tz" npx tsx ./test/dst/getISOWeek/basic.ts || get_iso_week_status=1
++done
++if [ "$get_iso_week_status" -ne 0 ]; then
++  exit "$get_iso_week_status"
++fi
++echo "✅ getISOWeek DST tests passed"
+diff --git a/test/dst/getISOWeek/basic.ts b/test/dst/getISOWeek/basic.ts
+new file mode 100644
+index 0000000..1c06f4c
+--- /dev/null
++++ b/test/dst/getISOWeek/basic.ts
+@@ -0,0 +1,24 @@
++import assert from "assert";
++import { getISOWeek } from "../../../src/getISOWeek/index.js";
++
++// These local dates follow a DST offset change from the start of their ISO year.
++assert.strictEqual(
++  getISOWeek(new Date(2016, 4 /* May */, 1)),
++  17,
++  "2016-05-01",
++);
++assert.strictEqual(
++  getISOWeek(new Date(2016, 4 /* May */, 2)),
++  18,
++  "2016-05-02",
++);
++assert.strictEqual(
++  getISOWeek(new Date(2016, 4 /* May */, 31)),
++  22,
++  "2016-05-31",
++);
++assert.strictEqual(
++  getISOWeek(new Date(2014, 6 /* Jul */, 14)),
++  29,
++  "2014-07-14",
++);
