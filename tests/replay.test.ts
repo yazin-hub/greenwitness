@@ -30,7 +30,7 @@ import {
   replayCli,
 } from '../src/runner/replay.js';
 
-const base = `sha256:${'a'.repeat(64)}`;
+const base = replayTarget.expectedImageDigest;
 const image = `sha256:${'b'.repeat(64)}`;
 const pass = 'Test Files  1 passed (1)\n     Tests  3 passed (3)';
 const fail = 'Test Files  1 failed (1)\n     Tests  1 failed | 2 passed (3)';
@@ -141,6 +141,49 @@ it('fetches and verifies both commits before execution and builds exactly two im
     finishedAt: expect.stringMatching(/Z$/),
   });
 });
+
+it('rejects a different local Node repository digest before doing any other work', () => {
+  const execute = vi.fn<Execute>(() => ({
+    exitCode: 0,
+    output: JSON.stringify([`node@${image}`]),
+  }));
+  expect(() => replay(options(execute))).toThrow(
+    `Digest mismatch for ${replayTarget.image}: expected ${base}`,
+  );
+  expect(execute).toHaveBeenCalledExactlyOnceWith(
+    'docker',
+    [
+      'image',
+      'inspect',
+      '--format',
+      '{{json .RepoDigests}}',
+      replayTarget.image,
+    ],
+    10_000,
+  );
+});
+
+it('accepts the configured digest among multiple references to the local image', () => {
+  const execute = commands();
+  execute.mockImplementationOnce(() => ({
+    exitCode: 0,
+    output: JSON.stringify([
+      null,
+      `node@${image}`,
+      `docker.io/library/node@${base}`,
+    ]),
+  }));
+  expect(replay(options(execute)).imageDigest).toBe(base);
+});
+
+it.each(['not JSON', 'null', '["node@not-a-digest"]'])(
+  'reports an unverifiable registry digest for %s',
+  (output) => {
+    expect(() => replay(options(() => ({ exitCode: 0, output })))).toThrow(
+      `no verifiable registry digest; expected ${base}`,
+    );
+  },
+);
 
 it('constructs a restricted offline test with only TZ forwarded', () => {
   expect(

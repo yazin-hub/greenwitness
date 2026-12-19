@@ -65,13 +65,15 @@ Evidence is in `.local/experiments.sqlite`; native checkpoints are in `.local/in
 
 ```sh
 # Start your Docker engine first (for Colima: colima start).
-docker pull node:20-bookworm-slim
+docker pull node:20.11.0-bookworm-slim
 npm run replay -- --target date-fns-isoweek
 ```
 
-The command fetches and verifies the two date-fns tags in `~/.greenwitness/cache/`. It locks each execution to the locally pulled Node image digest, builds one dependency image per version with `npm ci --ignore-scripts` (network required), then runs the unchanged upstream `src/getISOWeek/test.ts` three times per version and timezone in offline, non-root containers. No checkout, host directory, or host environment is passed to the test containers. The baseline treats timeouts, Docker errors, and missing Vitest assertion results as inconclusive, not test failures. The observed matrix determines the verdict.
+The command fetches and verifies the two date-fns tags in `~/.greenwitness/cache/`. It checks the local image against the target’s pinned registry digest and builds one dependency image per version with `npm ci --ignore-scripts` (network required), then runs the unchanged upstream `src/getISOWeek/test.ts` three times per version and timezone in offline, non-root containers. No checkout, host directory, or host environment is passed to the test containers. The baseline treats timeouts, Docker errors, and missing Vitest assertion results as inconclusive, not test failures. The observed matrix determines the verdict.
 
-Each completed attempt is stored in `historical_replay_runs` in `.local/experiments.sqlite`. A completed matrix produces a local `runs/sanitized/replay-<id>.json`; this JSON is ignored by Git. Output is bounded and redacts known credential forms and home paths, but review it before sharing. The base image tag can move: record or reuse the printed report’s digest when comparing runs. This milestone runs only the original upstream test; it does not create new regression tests.
+Each completed attempt is stored in `historical_replay_runs` in `.local/experiments.sqlite`. A completed matrix produces a local `runs/sanitized/replay-<id>.json`; this JSON is ignored by Git. Output is bounded and redacts known credential forms and home paths, but review it before sharing. This milestone runs only the original upstream test; it does not create new regression tests.
+
+Replay and the Verifier use Node 20.11.0, the Node 20 release current when date-fns v3.3.0 and v3.3.1 shipped. Newer ICU data calls `Pacific/Apia` “Samoa Daylight Time” where the unchanged upstream test expects “Apia Daylight Time.” Pinning the historical runtime by digest keeps that unrelated naming change from invalidating the baseline.
 
 ### Tirion Investigator (Phase 6C)
 
@@ -93,7 +95,9 @@ npm run greenwitness -- --target date-fns-isoweek
 
 Use the same Tirion, Docker image, and populated date-fns cache as Phase 6C. To reuse a Phase 6C checkpointed Investigator decision, append `--from-replay <replay-id>`. To resume Phase 7, append `--resume <run-id>` using the ID printed at startup. Completed workflow steps are reused.
 
-The Engineer proposes an append-only change to the timezone script and/or new DST tests, with at most 150 changed lines. The Verifier checks patch applicability on both tags, then runs `bash scripts/test/tz.sh` offline as a non-root user, three times on each configuration: A (unpatched v3.3.0), B (patched v3.3.0), and C (patched v3.3.1). Only a repeatable regression on B with green A and C is accepted. A rejected result allows one revision; an inconclusive result does not.
+The Engineer sees an intentionally partial v3.3.0 workspace: the timezone script, two existing DST examples, and the getISOWeek source and test. It proposes an append-only change to the timezone script and/or new DST tests, with at most 150 changed lines. The Verifier checks patch applicability on both tags, then runs `bash scripts/test/tz.sh` offline as a non-root user, three times on each configuration: A (unpatched v3.3.0), B (patched v3.3.0), and C (patched v3.3.1). Only a repeatable regression on B with green A and C is accepted. A rejected result allows one revision; an inconclusive result does not.
+
+To rerun only the Verifier on a completed Phase 7 run’s latest saved patch, use `npm run greenwitness -- --verify-patch <phase7-run-id>`. It uses the populated date-fns cache and pinned image, makes no Tirion calls, and writes a new `phase7-verification-<id>.json` plus SQLite evidence linked to the original run.
 
 Defaults are 4 Tirion calls, 400,000 reported input tokens, and 45 minutes of elapsed wall time (including between interruption and resume). Set `GREENWITNESS_MAX_TIRION_CALLS`, `GREENWITNESS_MAX_INPUT_TOKENS`, or `GREENWITNESS_MAX_WALL_MINUTES` before starting a new run. Calls are gated before launch; token usage is only known after the child reports it, so one call can take the run over the limit. Budget stops print `budget_exceeded` and a reason. Agent and verifier evidence is stored in `.local/experiments.sqlite`; sanitized JSON and candidate `.patch` files are written to `runs/sanitized/`. Review both before sharing.
 

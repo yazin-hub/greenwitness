@@ -19,6 +19,7 @@ export function archiveTag(
   mirror: string,
   version: ReplayTarget['versions']['buggy'],
   archive: string,
+  paths: readonly string[] = [],
 ) {
   const git = (...args: string[]) =>
     checked(execute, 'git', ['--git-dir', mirror, ...args], 120_000);
@@ -27,7 +28,7 @@ export function archiveTag(
     git('rev-parse', `refs/tags/${version.tag}^{commit}`),
     version.sha,
   );
-  git('archive', '--format=tar', '--output', archive, version.sha);
+  git('archive', '--format=tar', '--output', archive, version.sha, ...paths);
 }
 
 export function extractTag(

@@ -3,7 +3,9 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -26,6 +28,13 @@ import {
 
 const scriptPatch = `diff --git a/${tzScript} b/${tzScript}\nindex abc..def 100755\n--- a/${tzScript}\n+++ b/${tzScript}\n@@ -1 +1,2 @@\n-old\n\\ No newline at end of file\n+old\n+new\n`;
 const dst = 'test/dst/getISOWeek/basic.ts';
+const engineerFiles = [
+  'scripts/test/tz.sh',
+  'test/dst/eachDayOfInterval/basic.ts',
+  'test/dst/parseISO/basic.ts',
+  'src/getISOWeek/index.ts',
+  'src/getISOWeek/test.ts',
+];
 const addedFile = (path: string, size = 2) =>
   `diff --git a/${path} b/${path}\nnew file mode 100644\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${size} @@\n${'+assert(...);\n'.repeat(size)}`;
 const patch: CandidatePatch = {
@@ -94,15 +103,20 @@ function commands(
     | 'interrupt'
     | 'no_assertion'
     | 'apply_error'
-    | 'build_error',
+    | 'build_error'
+    | 'digest_mismatch',
 ) {
   let dockerBuilds = 0;
+  let archivedFiles: readonly string[] = [];
   const digest = `sha256:${'1'.repeat(64)}`;
   return vi.fn<Execute>((tool, args) => {
     const ok = (output = '') => ({ exitCode: 0, output });
+    if (tool === 'git' && args[2] === 'archive') archivedFiles = args.slice(7);
     if (tool === 'tar') {
       const dir = args.at(-1)!;
-      for (const file of [tzScript, dst]) {
+      for (const file of archivedFiles.length
+        ? archivedFiles
+        : [...engineerFiles, dst, 'package.json']) {
         mkdirSync(dirname(join(dir, file)), { recursive: true });
         writeFileSync(join(dir, file), 'old');
       }
@@ -125,9 +139,15 @@ function commands(
       args[1]?.endsWith('fixed-source')
     )
       return { exitCode: 1, output: '' };
+    if (tool === 'git' && args.includes('apply') && !args.includes('--check'))
+      writeFileSync(join(args[1]!, tzScript), 'old\nnew\n');
     if (tool === 'docker' && args[0] === 'image' && args[1] === 'inspect')
       return ok(
-        args[3] === '{{.Id}}' ? digest : JSON.stringify([`node@${digest}`]),
+        args[3] === '{{.Id}}'
+          ? digest
+          : JSON.stringify([
+              `node@${mode === 'digest_mismatch' ? digest : replayTarget.expectedImageDigest}`,
+            ]),
       );
     if (tool === 'docker' && args[0] === 'build') {
       dockerBuilds++;
@@ -152,6 +172,7 @@ function options(execute = commands()) {
     execute,
     workspace,
     mirror: '/mirror',
+    target: replayTarget,
     record: vi.fn(),
     pathsToRedact: [workspace],
     attempt: 1,
@@ -159,11 +180,22 @@ function options(execute = commands()) {
 }
 
 it('supervises the Engineer and uses only the Git patch, not the result text', async () => {
+  let engineerWorkspaceFiles: string[] = [];
   const run = vi
     .spyOn(LocalSandbox.prototype, 'run')
     .mockImplementation(async (command) => {
       const args = command.args!;
       const repo = join(dirname(args[5]!), 'repo');
+      engineerWorkspaceFiles = readdirSync(repo, {
+        recursive: true,
+        encoding: 'utf8',
+      })
+        .filter(
+          (path) =>
+            path === '.git' ||
+            (!path.startsWith('.git/') && statSync(join(repo, path)).isFile()),
+        )
+        .sort();
       expect(readFileSync(join(repo, tzScript), 'utf8')).toBe('old');
       writeFileSync(join(repo, tzScript), 'old\nnew\n');
       return mockResult(command, {
@@ -183,6 +215,14 @@ it('supervises the Engineer and uses only the Git patch, not the result text', a
     ),
   ).toEqual({ status: 'ready', ...patch });
   const args = run.mock.calls[0]?.[0].args ?? [];
+  expect(args[1]).toContain('intentionally partial');
+  expect(args[1]).toContain('Do not search for other files');
+  expect(engineerWorkspaceFiles).toEqual(['.git', ...engineerFiles].sort());
+  expect(
+    config.execute.mock.calls
+      .find(([, command]) => command[2] === 'archive')?.[1]
+      .slice(6),
+  ).toEqual([replayTarget.versions.buggy.sha, ...engineerFiles]);
   expect(args).toContain('300');
   expect(args).toContain('auto-approve-ask');
   expect(args).not.toContain('--allow-network');
@@ -226,6 +266,11 @@ it('checks patch application on both tags before running three isolated trials p
   const config = options();
   const result = verifier(patch, config);
   expect(result.verdict.status).toBe('accepted');
+  expect(result.imageDigest).toBe(replayTarget.expectedImageDigest);
+  const builds = config.execute.mock.calls.filter(([, args]) =>
+    args.includes('BASE_IMAGE=node@' + replayTarget.expectedImageDigest),
+  );
+  expect(builds).toHaveLength(2);
   expect(
     config.record.mock.calls.map(([name, runs]) => [name, runs.length]),
   ).toEqual([
@@ -250,6 +295,38 @@ it('checks patch application on both tags before running three isolated trials p
     expect(args.some((arg) => arg.startsWith('TZ='))).toBe(false);
   }
   expect(result.runs.B[0]?.output).toContain('TOKEN=[redacted]');
+});
+
+it('checks the saved patch against the full exports before building', () => {
+  const config = options();
+  const modified = {
+    patch: patch.patch + addedFile('src/getISOWeek/index.ts'),
+  };
+  expect(verifier(modified, config).verdict.reason).toBe(
+    'patch_not_applicable',
+  );
+  expect(config.execute.mock.calls.some(([tool]) => tool === 'docker')).toBe(
+    false,
+  );
+  const archives = config.execute.mock.calls.filter(
+    ([tool, args]) => tool === 'git' && args[2] === 'archive',
+  );
+  expect(archives.map(([, args]) => args.slice(6))).toEqual([
+    [replayTarget.versions.buggy.sha],
+    [replayTarget.versions.fixed.sha],
+  ]);
+});
+
+it('aborts the Verifier without building or running on a mismatched digest', () => {
+  const config = options(commands('digest_mismatch'));
+  expect(() => verifier(patch, config)).toThrow(
+    `Digest mismatch for ${replayTarget.image}`,
+  );
+  expect(
+    config.execute.mock.calls
+      .filter(([tool]) => tool === 'docker')
+      .map(([, args]) => args[0]),
+  ).toEqual(['image']);
 });
 
 it.each([

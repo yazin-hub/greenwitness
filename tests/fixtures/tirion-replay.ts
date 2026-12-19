@@ -54,7 +54,9 @@ export function mockReplay(beforeDocker?: () => void): Execute {
     beforeDocker?.();
     if (args[0] === 'image' && args[1] === 'inspect')
       return ok(
-        args[3] === '{{.Id}}' ? digest : JSON.stringify([`node@${digest}`]),
+        args[3] === '{{.Id}}'
+          ? digest
+          : JSON.stringify([`node@${replayTarget.expectedImageDigest}`]),
       );
     if (args[0] === 'build') builds++;
     if (args[0] === 'run') {

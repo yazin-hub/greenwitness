@@ -77,17 +77,33 @@ export function isolatedTestArgs(name: string, tz?: string) {
   ];
 }
 
-export function imageDigest(output: string) {
-  const json: unknown = JSON.parse(output);
+export class ImageDigestError extends Error {}
+
+export function imageDigest(output: string, target: ReplayTarget) {
+  const { image, expectedImageDigest } = target;
+  const absent = `${image} has no verifiable registry digest; expected ${expectedImageDigest}.`;
+  let json: unknown;
+  try {
+    json = JSON.parse(output);
+  } catch {
+    throw new ImageDigestError(absent);
+  }
+  const digests = [];
   if (Array.isArray(json))
     for (const reference of json) {
       if (typeof reference !== 'string') continue;
-      const [name, digest] = reference.split('@');
-      if (name !== 'node' && name !== 'docker.io/library/node') continue;
-      const parsed = digestSchema.safeParse(digest);
-      if (parsed.success) return parsed.data;
+      const match =
+        /^(?:node|docker\.io\/library\/node)@(sha256:[0-9a-f]{64})$/.exec(
+          reference,
+        );
+      if (match) digests.push(match[1]);
     }
-  throw new Error('The local Node image has no verifiable registry digest.');
+  if (digests.includes(expectedImageDigest)) return expectedImageDigest;
+  throw new ImageDigestError(
+    digests.length
+      ? `Digest mismatch for ${image}: expected ${expectedImageDigest}, found ${digests.join(', ')}.`
+      : absent,
+  );
 }
 
 function installError(output: string, paths: string[]) {
@@ -153,6 +169,7 @@ export function runReplayMatrix(options: ReplayOptions) {
       10_000,
       'Local image inspection (pull the documented image first)',
     ),
+    target,
   );
   if (options.initializeMirror)
     requireSuccess(

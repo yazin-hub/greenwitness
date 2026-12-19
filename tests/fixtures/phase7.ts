@@ -15,12 +15,16 @@ export function mockPhase7(
 ): Execute {
   const replay = mockReplay();
   const ok = (output = '') => ({ exitCode: 0, output });
+  let archivedFiles: readonly string[] = [];
   let verifierBuilds = 0;
   let verifying = !initialReplay;
   return (tool, args, timeout) => {
+    if (tool === 'git' && args[2] === 'archive') archivedFiles = args.slice(7);
     if (tool === 'tar') {
       const source = args.at(-1)!;
-      for (const file of [tzScript, testFile]) {
+      for (const file of archivedFiles.length
+        ? archivedFiles
+        : [tzScript, testFile]) {
         const path = join(source, file);
         mkdirSync(dirname(path), { recursive: true });
         writeFileSync(path, 'old\n');
@@ -35,6 +39,13 @@ export function mockPhase7(
       expectPatch(args.at(-1)!);
       verifying = true;
     }
+    if (
+      tool === 'git' &&
+      verifying &&
+      args.includes('apply') &&
+      !args.includes('--check')
+    )
+      writeFileSync(join(args[1]!, tzScript), 'old\nnew\n');
     if (tool === 'docker' && verifying && args[0] === 'build') {
       verifierBuilds++;
       return ok();

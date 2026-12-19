@@ -14,7 +14,8 @@ export const replayTargetSchema = z.object({
   testFile: z.literal('src/getISOWeek/test.ts'),
   zones: z.array(z.string()),
   repeats: z.literal(3),
-  image: z.literal('node:20-bookworm-slim'),
+  image: z.string(),
+  expectedImageDigest: digestSchema,
 });
 
 export const replayTarget = replayTargetSchema.parse({
@@ -28,10 +29,20 @@ export const replayTarget = replayTargetSchema.parse({
   testFile: 'src/getISOWeek/test.ts',
   zones: ['UTC', 'America/New_York', 'Asia/Kolkata'],
   repeats: 3,
-  image: 'node:20-bookworm-slim',
+  image: 'node:20.11.0-bookworm-slim',
+  expectedImageDigest:
+    'sha256:ecc9a2581f8588014a49a523a9ed146d27963f6d988d11bd16bbdcb3598f5f98',
 });
 
 export type ReplayTarget = z.infer<typeof replayTargetSchema>;
+
+// Checkpoints written before pinning still describe the runtime they actually used.
+export const recordedReplayTargetSchema = z.union([
+  replayTargetSchema,
+  replayTargetSchema.omit({ expectedImageDigest: true }).extend({
+    image: z.literal('node:20-bookworm-slim'),
+  }),
+]);
 export const replayRunSchema = z.object({
   version: z.enum(['buggy', 'fixed']),
   tag: z.string(),
@@ -59,7 +70,7 @@ export const replayCellSchema = z.object({
 });
 
 export function summarize(
-  target: ReplayTarget,
+  target: Pick<ReplayTarget, 'zones' | 'repeats'>,
   runs: ReplayRun[],
   selectedZones: readonly string[] = ['America/New_York'],
 ) {

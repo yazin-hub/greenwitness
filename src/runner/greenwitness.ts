@@ -22,6 +22,7 @@ import {
 } from '../config/run-budget.js';
 import { ExperimentStore } from '../storage/experiment-store.js';
 import { openStateLock, stateRoot } from './baseline-state.js';
+import { rerunVerification } from './phase7-verification.js';
 import type { Phase7State } from './phase7-state.js';
 import { runPhase7 } from './phase7-workflow.js';
 import { localReplayInputs, processExecutor } from './replay.js';
@@ -33,6 +34,8 @@ export interface Phase7Command {
   resume?: string;
   fromReplay?: string;
 }
+type VerifyPatchCommand = { verifyPatch: string };
+type GreenwitnessCommand = Phase7Command | VerifyPatchCommand;
 interface LocalRunOptions {
   root: string;
   home: string;
@@ -43,7 +46,11 @@ interface LocalRunOptions {
   now?: () => number;
 }
 
-function parse(args: string[]): Phase7Command | undefined {
+function parse(args: string[]): GreenwitnessCommand | undefined {
+  if (args[0] === '--verify-patch' && args.length === 2) {
+    const id = z.uuid().safeParse(args[1]);
+    if (id.success) return { verifyPatch: id.data };
+  }
   if (args[0] !== '--target' || args[1] !== replayTarget.id) return;
   if (args.length === 2) return {};
   if (args.length !== 4) return;
@@ -194,9 +201,18 @@ function print(
   out(`Sanitized evidence: ${path}`);
 }
 
+export async function localGreenwitness(
+  options: Omit<LocalRunOptions, 'command'> & { command: GreenwitnessCommand },
+) {
+  const { command } = options;
+  if ('verifyPatch' in command)
+    return rerunVerification(options, command.verifyPatch);
+  return localPhase7({ ...options, command });
+}
+
 export async function greenwitnessCli(
   args: string[],
-  run: (command: Phase7Command) => ReturnType<typeof localPhase7>,
+  run: (command: GreenwitnessCommand) => ReturnType<typeof localGreenwitness>,
   out: (message: string) => void,
   error: (message: string) => void,
   redactions: string[],
@@ -204,14 +220,28 @@ export async function greenwitnessCli(
   const command = parse(args);
   if (!command) {
     error(
-      'Usage: npm run greenwitness -- --target date-fns-isoweek [--resume <run-id> | --from-replay <replay-id>]',
+      'Usage: npm run greenwitness -- --target date-fns-isoweek [--resume <run-id> | --from-replay <replay-id>] OR npm run greenwitness -- --verify-patch <phase7-run-id>',
     );
     return 2;
   }
   try {
-    const { summary, budget, path } = await run(command);
-    print(summary, budget, path, out);
-    return summary.status === 'accepted' ? 0 : 1;
+    const result = await run(command);
+    if ('verification' in result) {
+      out(
+        `Verifier-only run: ${result.id} (Phase 7 run ${result.sourceRunId}, attempt ${result.iteration})`,
+      );
+      out('Verifier: Condition | Repeat 1 | Repeat 2 | Repeat 3');
+      for (const label of conditions)
+        out(
+          `${label} | ${[0, 1, 2].map((repeat) => result.verification.runs[label][repeat]?.status ?? 'not run').join(' | ')}`,
+        );
+      const { status, reason } = result.verification.verdict;
+      out(`Verdict: ${status} (${reason})`);
+      out(`Sanitized evidence: ${result.path}`);
+      return status === 'accepted' ? 0 : 1;
+    }
+    print(result.summary, result.budget, result.path, out);
+    return result.summary.status === 'accepted' ? 0 : 1;
   } catch (cause) {
     error(
       `GreenWitness: ${sanitizeOutput(cause instanceof Error ? cause.message : 'Unexpected failure.', redactions).join(' ')}`,
@@ -227,12 +257,14 @@ if (import.meta.main) {
     process.argv.slice(2),
     async (command) => {
       loadLocalEnv();
-      return localPhase7({
+      return localGreenwitness({
         root,
         home,
         command,
         execute: processExecutor(home),
-        limits: parseRunLimits(process.env),
+        ...('verifyPatch' in command
+          ? {}
+          : { limits: parseRunLimits(process.env) }),
         onStart: (id) => console.error(`GreenWitness run: ${id}`),
       });
     },

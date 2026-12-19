@@ -28,6 +28,7 @@ import {
 import type { Phase7Store } from '../storage/phase7-store.js';
 import { initialState, phase7State, type Phase7State } from './phase7-state.js';
 import {
+  ImageDigestError,
   runReplayMatrix,
   type Execute,
   type ReplayOptions,
@@ -162,6 +163,13 @@ function workflow(options: Phase7Options) {
               usage(),
             );
           } catch (error) {
+            if (error instanceof ImageDigestError)
+              return {
+                ...prior,
+                status: 'inconclusive',
+                reason: error.message,
+                route: 'report',
+              };
             if (!(error instanceof BudgetExceeded)) throw error;
             return withBudget(prior, usage(), error);
           }
@@ -208,7 +216,8 @@ function workflow(options: Phase7Options) {
             reason: 'blind_spot_not_reproduced',
           };
     } catch (error) {
-      if (error instanceof BudgetExceeded) throw error;
+      if (error instanceof BudgetExceeded || error instanceof ImageDigestError)
+        throw error;
       return {
         ...state,
         status: 'inconclusive',

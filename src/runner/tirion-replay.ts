@@ -22,7 +22,7 @@ import {
   digestSchema,
   replayCellSchema,
   replayRunSchema,
-  replayTargetSchema,
+  recordedReplayTargetSchema,
   summarize,
 } from './replay-target.js';
 
@@ -30,7 +30,7 @@ const workflowId = 'greenwitness-tirion-replay-v1';
 const [accepted, inconclusive] = investigatorResult.options;
 const matrixResult = accepted.extend({
   id: z.string(),
-  target: replayTargetSchema,
+  target: recordedReplayTargetSchema,
   imageDigest: digestSchema,
   runs: z.array(replayRunSchema),
 });

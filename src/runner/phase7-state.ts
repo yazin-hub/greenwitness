@@ -4,7 +4,7 @@ import {
   digestSchema,
   replayCellSchema,
   replayRunSchema,
-  replayTargetSchema,
+  recordedReplayTargetSchema,
 } from './replay-target.js';
 
 const [accepted] = investigatorResult.options;
@@ -13,6 +13,7 @@ const trial = z.object({
   output: z.string(),
 });
 const verification = z.object({
+  imageDigest: digestSchema.nullable().default(null),
   runs: z.object({
     A: z.array(trial),
     B: z.array(trial),
@@ -48,7 +49,7 @@ export const phase7State = z.object({
   replay: z
     .object({
       id: z.string(),
-      target: replayTargetSchema,
+      target: recordedReplayTargetSchema,
       imageDigest: digestSchema,
       runs: z.array(replayRunSchema),
       matrix: z.array(replayCellSchema),

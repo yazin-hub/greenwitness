@@ -1,7 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { CandidatePatch } from './engineer-patch.js';
+import {
+  tzScript,
+  validatePatch,
+  type CandidatePatch,
+} from './engineer-patch.js';
 import {
   conditions,
   decideVerdict,
@@ -13,6 +24,7 @@ import {
 } from './verifier-verdict.js';
 import {
   imageDigest,
+  ImageDigestError,
   installRecipe,
   isolatedTestArgs,
   type Execute,
@@ -20,8 +32,9 @@ import {
 } from '../runner/replay-engine.js';
 import {
   digestSchema,
-  replayTarget,
+  redactReplayText,
   sanitizeOutput,
+  type ReplayTarget,
 } from '../runner/replay-target.js';
 import { archiveTag, checked, extractTag } from '../runner/tag-export.js';
 
@@ -30,9 +43,11 @@ type TrialResults = Record<Condition, VerifierRun[]> &
 export interface Verification {
   runs: TrialResults;
   verdict: Verdict;
+  imageDigest: string | null;
 }
 interface VerifyOptions {
   execute: Execute;
+  target: ReplayTarget;
   workspace: string;
   mirror: string;
   pathsToRedact: readonly string[];
@@ -117,7 +132,7 @@ function prepareVersion(
   archiveTag(
     options.execute,
     options.mirror,
-    replayTarget.versions[version],
+    options.target.versions[version],
     archive,
   );
   extractTag(options.execute, archive, source);
@@ -162,13 +177,14 @@ function overlay(
 }
 
 export function verifier(
-  patch: CandidatePatch,
+  patch: Pick<CandidatePatch, 'patch'>,
   options: VerifyOptions,
 ): Verification {
   const directory = mkdtempSync(join(options.workspace, 'verifier-'));
   const tags: string[] = [];
   const runs: TrialResults = { A: [], B: [], C: [], patchApplicable: true };
-  const { execute } = options;
+  const { execute, target } = options;
+  let digest: string | null = null;
   const id = randomUUID();
   const redactions = [directory, ...options.pathsToRedact];
   const recorded = new Set<Condition>();
@@ -183,20 +199,27 @@ export function verifier(
     const fixed = prepareVersion(options, directory, 'fixed');
     const path = join(directory, 'candidate.patch');
     writeFileSync(path, patch.patch, { mode: 0o600 });
-    runs.patchApplicable = applyPatch(
-      execute,
-      [buggy.source, fixed.source],
-      path,
-    );
-    if (runs.patchApplicable) {
-      const digest = imageDigest(
+    const script = join(buggy.source, tzScript);
+    const before = readFileSync(script, 'utf8');
+    const validated = applyPatch(execute, [buggy.source, fixed.source], path)
+      ? validatePatch(
+          patch.patch,
+          before,
+          readFileSync(script, 'utf8'),
+          (text) => redactReplayText(text, redactions),
+        )
+      : null;
+    runs.patchApplicable = validated?.status === 'ready';
+    if (validated?.status === 'ready') {
+      digest = imageDigest(
         checked(execute, 'docker', [
           'image',
           'inspect',
           '--format',
           '{{json .RepoDigests}}',
-          replayTarget.image,
+          target.image,
         ]),
+        target,
       );
       const baseArgs = ['--build-arg', `BASE_IMAGE=node@${digest}`];
       const buggyTag = `${prefix}-buggy`;
@@ -206,7 +229,7 @@ export function verifier(
         execute,
         tags,
         `${prefix}-b`,
-        overlay(join(directory, 'b'), buggy.source, buggyTag, patch),
+        overlay(join(directory, 'b'), buggy.source, buggyTag, validated),
       );
       runCondition('B', b);
       const fixedTag = `${prefix}-fixed`;
@@ -215,11 +238,12 @@ export function verifier(
         execute,
         tags,
         `${prefix}-c`,
-        overlay(join(directory, 'c'), fixed.source, fixedTag, patch),
+        overlay(join(directory, 'c'), fixed.source, fixedTag, validated),
       );
       runCondition('C', c);
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof ImageDigestError) throw error;
     // A setup/build failure leaves missing repeats; never count it as a test failure.
   } finally {
     try {
@@ -231,5 +255,9 @@ export function verifier(
   }
   for (const condition of conditions)
     if (!recorded.has(condition)) options.record(condition, runs[condition]);
-  return { runs, verdict: decideVerdict(runs) };
+  return {
+    runs,
+    verdict: decideVerdict(runs),
+    imageDigest: digest,
+  };
 }
