@@ -402,7 +402,7 @@ it('redacts credentials and known home paths before returning only the bounded t
   ]);
 });
 
-it('validates CLI arguments and writes only sanitized evidence to SQLite and JSON with mocked execution', () => {
+it('validates CLI arguments and writes only sanitized evidence to SQLite and JSON with mocked execution', async () => {
   const temp = mkdtempSync(
     join(realpathSync(tmpdir()), 'greenwitness replay '),
   );
@@ -423,9 +423,9 @@ it('validates CLI arguments and writes only sanitized evidence to SQLite and JSO
     const out = vi.fn();
     const error = vi.fn();
     const args = ['--target', replayTarget.id];
-    expect(replayCli(['--target', 'other'], run, out, error, [])).toBe(2);
+    expect(await replayCli(['--target', 'other'], run, out, error, [])).toBe(2);
     expect(run).not.toHaveBeenCalled();
-    expect(replayCli(args, run, out, error, [])).toBe(0);
+    expect(await replayCli(args, run, out, error, [])).toBe(0);
     expect(out).toHaveBeenCalledWith('v3.3.0 | America/New_York | 0 | 3 | 0');
     expect(out).toHaveBeenCalledWith('CI blind spot reproduced');
     const [filename] = readdirSync(join(root, 'runs', 'sanitized'));
@@ -465,7 +465,7 @@ it('validates CLI arguments and writes only sanitized evidence to SQLite and JSO
     );
     expect(existsSync(nested)).toBe(false);
     expect(
-      replayCli(
+      await replayCli(
         args,
         () => {
           throw new Error('secret=example');

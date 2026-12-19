@@ -6,22 +6,18 @@ const version = z.object({
   tag: z.string().regex(/^v\d+\.\d+\.\d+$/),
   sha: shaSchema,
 });
-const target = z.object({
+export const replayTargetSchema = z.object({
   id: z.literal('date-fns-isoweek'),
   repo: z.literal('https://github.com/date-fns/date-fns'),
   versions: z.object({ buggy: version, fixed: version }),
   fix: shaSchema,
   testFile: z.literal('src/getISOWeek/test.ts'),
-  zones: z.tuple([
-    z.literal('UTC'),
-    z.literal('America/New_York'),
-    z.literal('Asia/Kolkata'),
-  ]),
+  zones: z.array(z.string()),
   repeats: z.literal(3),
   image: z.literal('node:20-bookworm-slim'),
 });
 
-export const replayTarget = target.parse({
+export const replayTarget = replayTargetSchema.parse({
   id: 'date-fns-isoweek',
   repo: 'https://github.com/date-fns/date-fns',
   versions: {
@@ -35,25 +31,38 @@ export const replayTarget = target.parse({
   image: 'node:20-bookworm-slim',
 });
 
-export type ReplayTarget = z.infer<typeof target>;
-export type ReplayVersion = keyof ReplayTarget['versions'];
-export interface ReplayRun {
-  version: ReplayVersion;
-  tag: string;
-  sha: string;
-  tz: ReplayTarget['zones'][number];
-  repeat: number;
-  exitCode: number | null;
-  durationMs: number;
-  startedAt: string;
-  finishedAt: string;
-  imageDigest: string;
-  testImageId: string;
-  outcome: 'pass' | 'fail' | 'inconclusive';
-  output: string[];
-}
+export type ReplayTarget = z.infer<typeof replayTargetSchema>;
+export const replayRunSchema = z.object({
+  version: z.enum(['buggy', 'fixed']),
+  tag: z.string(),
+  sha: shaSchema,
+  tz: z.string(),
+  repeat: z.number(),
+  exitCode: z.number().nullable(),
+  durationMs: z.number(),
+  startedAt: z.string(),
+  finishedAt: z.string(),
+  imageDigest: digestSchema,
+  testImageId: digestSchema,
+  outcome: z.enum(['pass', 'fail', 'inconclusive']),
+  output: z.array(z.string()),
+});
+export type ReplayRun = z.infer<typeof replayRunSchema>;
 
-export function summarize(target: ReplayTarget, runs: ReplayRun[]) {
+export const replayCellSchema = z.object({
+  version: replayRunSchema.shape.version,
+  tz: z.string(),
+  pass: z.number(),
+  fail: z.number(),
+  inconclusive: z.number(),
+  complete: z.boolean(),
+});
+
+export function summarize(
+  target: ReplayTarget,
+  runs: ReplayRun[],
+  selectedZones: readonly string[] = ['America/New_York'],
+) {
   const matrix = (['buggy', 'fixed'] as const).flatMap((version) =>
     target.zones.map((tz) => {
       const cell = runs.filter(
@@ -74,19 +83,28 @@ export function summarize(target: ReplayTarget, runs: ReplayRun[]) {
       };
     }),
   );
-  const reproduced = matrix.every(
-    (cell) =>
-      cell.complete &&
-      (cell.version === 'fixed'
-        ? cell.pass === target.repeats
-        : cell.tz === 'UTC'
-          ? cell.pass === target.repeats
-          : cell.tz === 'America/New_York'
-            ? cell.fail === target.repeats
-            : true),
-  );
+  const exposedZones = matrix
+    .filter(
+      (cell) =>
+        cell.version === 'buggy' &&
+        cell.tz !== 'UTC' &&
+        selectedZones.includes(cell.tz) &&
+        cell.complete &&
+        cell.fail === target.repeats,
+    )
+    .map((cell) => cell.tz);
+  const reproduced =
+    exposedZones.length > 0 &&
+    matrix.every(
+      (cell) =>
+        cell.complete &&
+        ((cell.version !== 'fixed' && cell.tz !== 'UTC') ||
+          cell.pass === target.repeats),
+    ) &&
+    target.zones.includes('UTC');
   return {
     matrix,
+    exposedZones: reproduced ? exposedZones : [],
     reproduced,
     verdict: reproduced
       ? 'CI blind spot reproduced'
@@ -101,11 +119,7 @@ export function verifySha(tag: string, output: string, expected: string) {
   return actual.data;
 }
 
-export function sanitizeOutput(
-  output: string,
-  paths: readonly string[],
-  lineLimit = 40,
-) {
+export function redactReplayText(output: string, paths: readonly string[]) {
   const ansi = new RegExp(
     `${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`,
     'gu',
@@ -136,7 +150,15 @@ export function sanitizeOutput(
     .replaceAll(
       /\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|npm_[A-Za-z0-9]+|sk-[A-Za-z0-9_-]{12,}|AKIA[A-Z0-9]{16})\b/gu,
       '[redacted]',
-    )
+    );
+}
+
+export function sanitizeOutput(
+  output: string,
+  paths: readonly string[],
+  lineLimit = 40,
+) {
+  return redactReplayText(output, paths)
     .split('\n')
     .map((line) => line.trimEnd())
     .filter(Boolean)

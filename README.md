@@ -19,6 +19,7 @@ Startup creates the local SQLite schema if needed and exits. It does not create 
 
 ## Local checks
 
+
 | Command                 | Purpose                                             |
 | ----------------------- | --------------------------------------------------- |
 | `npm run dev`           | Run the TypeScript entry point locally.             |
@@ -72,6 +73,18 @@ npm run replay -- --target date-fns-isoweek
 The command fetches and verifies the two date-fns tags in `~/.greenwitness/cache/`. It locks each execution to the locally pulled Node image digest, builds one dependency image per version with `npm ci --ignore-scripts` (network required), then runs the unchanged upstream `src/getISOWeek/test.ts` three times per version and timezone in offline, non-root containers. No checkout, host directory, or host environment is passed to the test containers. The baseline treats timeouts, Docker errors, and missing Vitest assertion results as inconclusive, not test failures. The observed matrix determines the verdict.
 
 Each completed attempt is stored in `historical_replay_runs` in `.local/experiments.sqlite`. A completed matrix produces a local `runs/sanitized/replay-<id>.json`; this JSON is ignored by Git. Output is bounded and redacts known credential forms and home paths, but review it before sharing. The base image tag can move: record or reuse the printed report’s digest when comparing runs. This milestone runs only the original upstream test; it does not create new regression tests.
+
+### Tirion Investigator (Phase 6C)
+
+With subscription-authenticated `tirion` on your `PATH`, Docker ready, and the cache populated by the Phase 6A command above, run:
+
+```sh
+npm run replay -- --target date-fns-isoweek --investigator tirion
+```
+
+Omega supervises Tirion against four read-only files from the cached `v3.3.0` tag. The replay uses the Investigator's validated zones plus UTC. If neither of the two allowed attempts yields a valid decision, the run is inconclusive and skips the matrix. Attempt metadata and redacted final text are stored in `replay_investigator_attempts` in `.local/experiments.sqlite`.
+
+To resume an interrupted run, append `--resume <replay-id>` using the ID printed at startup. A checkpointed decision is reused; an interrupted matrix is rerun with the same zones.
 
 ## GitHub Actions and SonarQube Cloud
 

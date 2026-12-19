@@ -96,8 +96,9 @@ function installError(output: string, paths: string[]) {
     .join(' ');
 }
 
-interface ReplayOptions {
+export interface ReplayOptions {
   id: string;
+  executionId?: string;
   target: ReplayTarget;
   mirror: string;
   workspace: string;
@@ -109,7 +110,13 @@ interface ReplayOptions {
 }
 
 export function replay(options: ReplayOptions) {
-  const { target, execute, mirror, id } = options;
+  const result = runReplayMatrix(options);
+  const { matrix, reproduced, verdict } = summarize(result.target, result.runs);
+  return { ...result, matrix, reproduced, verdict };
+}
+
+export function runReplayMatrix(options: ReplayOptions) {
+  const { target, execute, mirror, id, executionId = id } = options;
   const requireSuccess = (
     tool: Tool,
     args: readonly string[],
@@ -183,7 +190,7 @@ export function replay(options: ReplayOptions) {
       ],
       `Archiving ${tag}`,
     );
-    const imageTag = `greenwitness-replay:${id}-${version}`;
+    const imageTag = `greenwitness-replay:${executionId}-${version}`;
     try {
       // Keep build logs available on failure; inspect the successful build for its immutable ID.
       docker(
@@ -208,7 +215,7 @@ export function replay(options: ReplayOptions) {
       );
       for (const tz of target.zones)
         for (let repeat = 1; repeat <= target.repeats; repeat++) {
-          const name = `greenwitness-${id}-${runs.length + 1}`;
+          const name = `greenwitness-${executionId}-${runs.length + 1}`;
           const startedAt = new Date().toISOString();
           const start = performance.now();
           const result = execute(
@@ -244,5 +251,5 @@ export function replay(options: ReplayOptions) {
       execute('docker', ['image', 'rm', imageTag], 30_000);
     }
   }
-  return { id, target, imageDigest: digest, runs, ...summarize(target, runs) };
+  return { id, target, imageDigest: digest, runs };
 }
