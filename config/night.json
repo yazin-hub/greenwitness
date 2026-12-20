@@ -1,0 +1,11 @@
+{
+  "targeted": { "timeoutMs": 90000, "memoryMb": 1536 },
+  "suite": { "timeoutMs": 600000, "memoryMb": 4096 },
+  "extraNodeImages": [],
+  "plannerEveryJobs": 30,
+  "plannerEveryMinutes": 15,
+  "plannerTimeoutMs": 90000,
+  "maxRestarts": 20,
+  "minFreeGb": 5,
+  "budget": { "calls": 30, "tokens": 3000000, "wallMs": 32400000 }
+}

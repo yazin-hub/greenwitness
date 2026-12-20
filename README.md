@@ -87,6 +87,30 @@ Omega supervises Tirion against four read-only files from the cached `v3.3.0` ta
 
 To resume an interrupted run, append `--resume <replay-id>` using the ID printed at startup. A checkpointed decision is reused; an interrupted matrix is rerun with the same zones.
 
+### Overnight replay (C5a)
+
+Use a local Docker engine with bind mounts from this checkout, the pinned historical Node image, and the populated date-fns cache from Phase 6A. Dependency images are built from the verified cached tags (`npm ci` may contact the registry); test containers are offline. Free disk must meet `minFreeGb` both before and after the image builds. Tirion on `PATH` with a working headless provider is optional for test execution.
+
+```sh
+# One-time prerequisites, if the image or date-fns cache is missing:
+docker pull node:20.11.0-bookworm-slim
+npm run replay -- --target date-fns-isoweek
+
+# Small rehearsal, then the full night:
+npm run night -- --config config/night-dryrun.json
+npm run night -- --config config/night.json
+
+# Use the printed ID, in another terminal for status:
+npm run night -- --status <night-id>
+npm run night -- --resume <night-id>
+```
+
+The dry run schedules 10 zones per stage and requests a reorder every five completed or quarantined jobs (or five minutes, at the next job boundary). The full run gets the time-zone inventory from the pinned Node container. It pairs the historical tags for the targeted test, then for the full Vitest suite; Stage A failure zones come first by default. Assertion failures are recorded as evidence and schedule two extra targeted runs; infrastructure failures and unreadable reports retry once and are then quarantined. Results such as `candidate_regression` are comparisons, not confirmations. Expected/actual values and locations are included when the historical JSON reporter supplies them or its assertion messages expose them.
+
+Leave the supervisor running to restart a crashed worker automatically; if the supervisor itself is stopped, resume by ID. The SQLite queue is authoritative. `runs/nights/<night-id>/` contains `timeline.jsonl`, `summary.json`, and bounded, sanitized per-attempt results under `jobs/`. A heartbeat updates progress every five minutes, including during long jobs. Review sanitized artifacts before sharing them. Preflight aborts leave a timeline and should be restarted as a fresh night after prerequisites are fixed.
+
+The planner's prediction is stored before any Stage A test launches. Reorders must be complete permutations of queued IDs. Invalid/unavailable answers fall back to the deterministic order. Headless mode denies all model tools (`--deny-tool '*'`), including skill/settings tools, and uses fail-on-ask, ephemeral sessions and no automatic memory saving. The planner's elapsed-wall cap (9 hours full, 45 minutes dry run) does not stop test jobs. Input-token usage is known after a call, so the final call can cross the cap; missing usage conservatively stops further calls. Optional Stage B pins go in `extraNodeImages` as local `node@sha256:<digest>` references. All jobs run serially with per-kind timeout and memory limits.
+
 ## Engineer and deterministic Verifier (Phase 7)
 
 ```sh

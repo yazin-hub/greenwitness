@@ -20,6 +20,7 @@
     "investigate": "tsx src/runner/investigate.ts",
     "replay": "tsx src/runner/replay.ts",
     "greenwitness": "tsx src/runner/greenwitness.ts",
+    "night": "node --import tsx src/night/cli.ts",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc -p tsconfig.json",
     "format": "prettier --write .",

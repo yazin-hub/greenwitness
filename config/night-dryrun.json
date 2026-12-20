@@ -1,0 +1,13 @@
+{
+  "targeted": { "timeoutMs": 60000, "memoryMb": 1536 },
+  "suite": { "timeoutMs": 180000, "memoryMb": 4096 },
+  "stageAZoneLimit": 10,
+  "stageBZoneLimit": 10,
+  "extraNodeImages": [],
+  "plannerEveryJobs": 5,
+  "plannerEveryMinutes": 5,
+  "plannerTimeoutMs": 45000,
+  "maxRestarts": 20,
+  "minFreeGb": 2,
+  "budget": { "calls": 30, "tokens": 3000000, "wallMs": 2700000 }
+}
