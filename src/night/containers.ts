@@ -8,11 +8,14 @@ import {
   mkdtempSync,
   openSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statfsSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import { z } from 'zod';
 import { killOwnedGroup, observeChild } from '../runner/baseline-process.js';
 import { stateRoot } from '../runner/baseline-state.js';
@@ -26,6 +29,7 @@ import {
   replayTarget,
   verifySha,
   redactReplayText,
+  sanitizeOutput,
 } from '../runner/replay-target.js';
 import {
   dockerExecutable,
@@ -49,7 +53,12 @@ export type Command = (
   tool: 'docker' | 'git',
   args: string[],
   timeoutMs: number,
-) => Promise<{ exitCode: number | null; stdout: string; failure?: string }>;
+) => Promise<{
+  exitCode: number | null;
+  stdout: string;
+  outputTail?: string;
+  failure?: string;
+}>;
 export type Images = Map<string, Record<Version, string>>;
 export class PreflightError extends Error {}
 
@@ -75,10 +84,39 @@ export const command: Command = async (tool, args, timeoutMs) => {
       deadlineMs: timeoutMs,
       killGraceMs: 1000,
       outputLimit: 2 * 1024 * 1024,
+      captureTail:
+        tool === 'docker' && args.includes('--outputFile=/out/report.json'),
       hardKill: (child) => killOwnedGroup(child.pid),
     },
   );
 };
+
+function requireHomeScratch(path: string, create = false) {
+  const message =
+    'Night scratch must be a private directory under your home, on a Docker-shared path.';
+  try {
+    const fromHome = relative(realpathSync(homedir()), path);
+    if (
+      !fromHome ||
+      fromHome === '..' ||
+      fromHome.startsWith(`..${sep}`) ||
+      isAbsolute(fromHome) ||
+      path.includes(',')
+    )
+      throw new Error(message);
+    return stateRoot(path, create);
+  } catch {
+    throw new PreflightError(message);
+  }
+}
+
+export function nightScratch(configuredRoot: string | undefined, id: string) {
+  const home = realpathSync(homedir());
+  const root = configuredRoot?.startsWith('~/')
+    ? resolve(home, configuredRoot.slice(2))
+    : resolve(home, configuredRoot ?? '.greenwitness/night-scratch');
+  return requireHomeScratch(join(requireHomeScratch(root, true), id), true);
+}
 
 export function ensureDisk(path: string, minimumGb: number) {
   const { bavail, bsize } = statfsSync(path);
@@ -107,8 +145,11 @@ export async function preflight(
   config: NightConfig,
   directory: string,
   mirrorPath: string,
+  scratch: string,
 ) {
+  requireHomeScratch(scratch, true);
   ensureDisk(directory, config.minFreeGb);
+  ensureDisk(scratch, config.minFreeGb);
   await required(
     run,
     'docker',
@@ -159,7 +200,45 @@ export async function preflight(
       );
     }
   }
+  await checkOutputMount(run, scratch);
   return { mirror, images };
+}
+
+const canaryText = 'greenwitness-output-ok';
+async function checkOutputMount(run: Command, scratch: string) {
+  const output = mkdtempSync(join(scratch, 'canary-'));
+  const name = `gw-night-${output.slice(-6)}-canary`;
+  try {
+    chmodSync(output, 0o777);
+    const result = await run(
+      'docker',
+      [
+        ...mountedArgs(name, output),
+        baseImage,
+        'node',
+        '-e',
+        `require('node:fs').writeFileSync('/out/report.json', '${canaryText}')`,
+      ],
+      15_000,
+    );
+    if (
+      result.exitCode !== 0 ||
+      result.failure ||
+      readRaw(output) !== canaryText
+    )
+      throw new Error('Canary output unavailable.');
+  } catch {
+    throw new PreflightError(
+      'Docker output mount canary failed: uid 1000:1000 could not write a file visible on the host. Check that night scratch is shared with Docker and /out is writable.',
+    );
+  } finally {
+    chmodSync(output, 0o700);
+    try {
+      await run('docker', ['container', 'rm', '-f', name], 15_000);
+    } finally {
+      rmSync(output, { recursive: true, force: true });
+    }
+  }
 }
 
 export async function discoverZones(run: Command, id: string) {
@@ -332,6 +411,18 @@ export async function cleanupContainer(
   rmSync(output, { recursive: true, force: true });
 }
 
+function mountedArgs(name: string, output: string, tz?: string) {
+  return [
+    ...isolatedTestArgs(name, tz),
+    '--log-driver',
+    'none',
+    '--ulimit',
+    `fsize=${reportBytes}:${reportBytes}`,
+    '--mount',
+    `type=bind,source=${output},target=/out`,
+  ];
+}
+
 export async function executeJob(
   run: Command,
   id: string,
@@ -345,22 +436,16 @@ export async function executeJob(
   const output = rawDirectory(scratch, job);
   const policy = config[job.kind];
   const target = job.kind === 'targeted' ? replayTarget.testFile : undefined;
-  const args = isolatedTestArgs(containerName(id, job), job.environment.tz);
+  const args = mountedArgs(containerName(id, job), output, job.environment.tz);
   args[args.indexOf('--memory') + 1] = `${policy.memoryMb}m`;
   args[args.indexOf('--memory-swap') + 1] = `${policy.memoryMb}m`;
   mkdirSync(output, { mode: 0o700 });
   try {
-    chmodSync(output, 0o333); // Container may create /out/report.json but not list the directory.
+    chmodSync(output, 0o777); // Set explicitly: mkdir's mode is subject to umask.
     const result = await run(
       'docker',
       [
         ...args,
-        '--log-driver',
-        'none',
-        '--ulimit',
-        `fsize=${reportBytes}:${reportBytes}`,
-        '--mount',
-        `type=bind,source=${output},target=/out`,
         '-e',
         'CI=true',
         '-e',
@@ -379,12 +464,21 @@ export async function executeJob(
       ],
       policy.timeoutMs,
     );
-    chmodSync(output, 0o700);
-    if (result.failure || result.exitCode === null)
-      return inconclusive(
-        result.failure ?? 'Docker did not return an exit status.',
+    const paths = [scratch, homedir()];
+    const outcome =
+      result.failure || result.exitCode === null
+        ? inconclusive(
+            result.failure ?? 'Docker did not return an exit status.',
+          )
+        : parseReport(readRaw(output), result.exitCode, paths, target);
+    if (outcome.status === 'inconclusive') {
+      const tail = sanitizeOutput(
+        stripVTControlCharacters(result.outputTail ?? result.stdout),
+        paths,
       );
-    return parseReport(readRaw(output), result.exitCode, [scratch], target);
+      outcome.container = { exitCode: result.exitCode, tail };
+    }
+    return outcome;
   } finally {
     chmodSync(output, 0o700);
     await cleanupContainer(run, id, job, scratch);

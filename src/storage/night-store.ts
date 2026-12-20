@@ -2,11 +2,18 @@ import { DatabaseSync } from 'node:sqlite';
 import { configHash, type NightConfig } from '../night/config.js';
 import type { Environment, JobSpec, Outcome, Stage } from '../night/logic.js';
 import { replayTarget } from '../runner/replay-target.js';
-import { nightMigration } from './night-migration.js';
+import { nightMigration, nightStatusMigration } from './night-migration.js';
 
 export type JobStatus =
   'queued' | 'running' | 'done' | 'failed' | 'quarantined' | 'interrupted';
-type NightStatus = 'running' | 'completed' | 'aborted';
+type NightStatus =
+  'running' | 'completed' | 'aborted' | 'systemic_failure' | 'disk_low';
+export type SystemicPause = {
+  number: number;
+  delayMs: number;
+  until: number;
+  reason: string;
+};
 export type NightJob = JobSpec & {
   id: number;
   target: string;
@@ -46,8 +53,16 @@ export class NightStore {
     readonly now = Date.now,
   ) {
     this.db = new DatabaseSync(path, { timeout: 5000 });
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
-    this.transaction(() => this.db.exec(nightMigration));
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = OFF;');
+    this.transaction(() => {
+      const schema = this.db
+        .prepare("SELECT sql FROM sqlite_schema WHERE name='night_runs'")
+        .get();
+      if (schema && !String(schema.sql).includes("'systemic_failure'"))
+        this.db.exec(nightStatusMigration);
+      this.db.exec(nightMigration);
+    });
+    this.db.exec('PRAGMA foreign_keys = ON;');
   }
   close() {
     this.db.close();
@@ -153,14 +168,20 @@ export class NightStore {
       return asJob(row);
     });
   }
-  finish(id: string, job: NightJob, result: Outcome, resultPath: string) {
+  finish(
+    id: string,
+    job: NightJob,
+    result: Outcome,
+    resultPath: string,
+    signature?: string,
+  ) {
     const outcome = result.status;
     const summary = JSON.stringify({
       status: outcome,
       passedFiles: result.files.filter((file) => file.status === 'pass').length,
       failedFiles: result.files.filter((file) => file.status === 'fail').length,
     });
-    this.transaction(() => {
+    return this.transaction(() => {
       const fault = outcome === 'inconclusive';
       const row = this.db
         .prepare(
@@ -185,7 +206,11 @@ export class NightStore {
         status: fault ? 'failed' : 'done',
         outcome,
         resultPath,
+        signature,
       });
+      const pause =
+        signature && this.systemicPause(id, signature, result.diagnostics[0]);
+      if (pause) return pause;
       if (fault) {
         const status = Number(row.faults) === 1 ? 'queued' : 'quarantined';
         this.db
@@ -204,6 +229,63 @@ export class NightStore {
         });
       }
     });
+  }
+  private systemicPause(
+    id: string,
+    signature: string,
+    diagnostic: string | undefined,
+  ) {
+    const recent = this.db
+      .prepare(
+        `SELECT data FROM night_events WHERE night_id=?
+      AND kind IN ('job_end','systemic_pause') ORDER BY seq DESC LIMIT 5`,
+      )
+      .all(id)
+      .map(
+        (row) =>
+          JSON.parse(String(row.data)) as { signature?: string; job: number },
+      );
+    if (
+      recent.length !== 5 ||
+      recent.some((row) => row.signature !== signature)
+    )
+      return;
+
+    const previous = this.db
+      .prepare(
+        `SELECT count(*) n FROM night_events WHERE night_id=?
+      AND kind='systemic_pause' AND seq > coalesce((SELECT max(seq) FROM night_events
+        WHERE night_id=? AND kind='job_end' AND json_extract(data,'$.outcome') IN ('pass','fail')),0)`,
+      )
+      .get(id, id);
+    const number = Number(previous?.n) + 1;
+    const delayMs = Math.min(20, 5 * 2 ** (number - 1)) * 60_000;
+    const reason = `Five consecutive jobs had the same infrastructure failure: ${diagnostic ?? 'no diagnostic'}`;
+    const pause = { number, delayMs, until: this.now() + delayMs, reason };
+    // Some of the five executions can be retries of the same job. Refund each
+    // execution once, including those already marked quarantined.
+    const refund = this.db
+      .prepare(`UPDATE night_jobs SET status='queued', attempts=attempts-1,
+      faults=faults-1, started_at=NULL, finished_at=NULL, result_path=NULL, outcome=NULL,
+      outcome_summary=NULL WHERE night_id=? AND id=?`);
+    for (const { job } of recent) refund.run(id, job);
+    this.event(id, 'systemic_pause', {
+      ...pause,
+      diagnosticSignature: signature,
+      jobs: recent.map(({ job }) => job),
+    });
+    return pause;
+  }
+  pendingSystemicPause(id: string) {
+    const row = this.db
+      .prepare(
+        `SELECT kind,data FROM night_events WHERE night_id=?
+      AND kind IN ('systemic_pause','job_start') ORDER BY seq DESC LIMIT 1`,
+      )
+      .get(id);
+    return row?.kind === 'systemic_pause'
+      ? (JSON.parse(String(row.data)) as SystemicPause)
+      : undefined;
   }
   running(id: string) {
     return (

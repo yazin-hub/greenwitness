@@ -26,7 +26,8 @@ export const configSchema = z.strictObject({
   plannerEveryMinutes: integer(540).default(15),
   plannerTimeoutMs: integer(180_000).min(5000).default(90_000),
   maxRestarts: z.number().int().min(0).max(100).default(20),
-  minFreeGb: z.number().min(0.25).max(1000).default(5),
+  scratchRoot: z.string().min(1).optional(),
+  minFreeGb: z.number().min(0.25).max(1000).default(3),
   budget: z
     .strictObject({
       calls: z.number().int().nonnegative().max(1000).default(30),

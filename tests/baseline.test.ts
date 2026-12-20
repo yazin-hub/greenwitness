@@ -80,6 +80,33 @@ describe('baseline process supervision', () => {
     },
   );
 
+  it('keeps a bounded, ordered stdout/stderr tail even if the output limit is hit', async () => {
+    const child = new ControlledChild();
+    const result = observeChild(() => child.asChild(), {
+      ...policy(),
+      captureTail: true,
+    });
+    child.stdout.write('first\n');
+    child.stderr.write(`${'x'.repeat(65536)}\nEACCES\n`);
+    child.emit('close', 1, null);
+    const observed = await result;
+    expect(observed.stdout).toBe('first\n');
+    expect(observed.failure).toContain('output limit');
+    expect(observed.outputTail).toHaveLength(65536);
+    expect(observed.outputTail?.endsWith('\nEACCES\n')).toBe(true);
+
+    const ordered = new ControlledChild();
+    const both = observeChild(() => ordered.asChild(), {
+      ...policy(),
+      captureTail: true,
+    });
+    ordered.stdout.write('out\n');
+    ordered.stderr.write('err\n');
+    ordered.stdout.write('end');
+    ordered.emit('close', 0, null);
+    await expect(both).resolves.toMatchObject({ outputTail: 'out\nerr\nend' });
+  });
+
   it('escalates against the owned child and bounds waiting for pipe closure', async () => {
     vi.useFakeTimers();
     const child = new ControlledChild();

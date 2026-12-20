@@ -26,6 +26,7 @@ export type Outcome = {
   status: 'pass' | 'fail' | 'inconclusive';
   files: FileResult[];
   diagnostics: string[];
+  container?: { exitCode: number | null; tail: string[] };
 };
 export type Observation = JobSpec & { outcome: Outcome };
 export const reportBytes = 16 * 1024 * 1024;
@@ -46,18 +47,16 @@ export function matrix(
   const sorted = [...new Set(zones)]
     .sort()
     .sort((a, b) => Number(priority.has(b)) - Number(priority.has(a)));
-  return sorted
-    .slice(0, limit)
-    .flatMap((tz) =>
-      images.flatMap((nodeImage) =>
-        versions.map((version) => ({
-          stage,
-          version,
-          environment: { tz, nodeImage },
-          repeat: 0,
-        })),
-      ),
-    );
+  return sorted.slice(0, limit).flatMap((tz) =>
+    images.flatMap((nodeImage) =>
+      versions.map((version) => ({
+        stage,
+        version,
+        environment: { tz, nodeImage },
+        repeat: 0,
+      })),
+    ),
+  );
 }
 
 export function parseJson(text?: string): unknown {

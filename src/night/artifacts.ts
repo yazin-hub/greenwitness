@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   closeSync,
   openSync,
@@ -21,7 +22,9 @@ function atomicJson(path: string, value: unknown) {
 }
 
 export function saveResult(directory: string, job: NightJob, outcome: Outcome) {
-  const path = `jobs/${job.id}-${job.attempts}.json`;
+  // Refunded attempts may reuse a number; retain the original diagnostic artifact.
+  const suffix = outcome.status === 'inconclusive' ? `-${randomUUID()}` : '';
+  const path = `jobs/${job.id}-${job.attempts}${suffix}.json`;
   atomicJson(join(directory, path), {
     job: job.id,
     attempt: job.attempts,

@@ -39,6 +39,7 @@ interface ChildResult {
   exitCode: number | null;
   signal: NodeJS.Signals | null;
   stdout: string;
+  outputTail?: string;
   failure?: string;
 }
 
@@ -47,6 +48,7 @@ interface ChildPolicy {
   deadlineMs: number;
   killGraceMs: number;
   outputLimit: number;
+  captureTail?: boolean;
   signal?: AbortSignal | undefined;
   hardKill: (child: ChildProcess, exited: boolean) => void;
 }
@@ -80,6 +82,8 @@ export async function observeChild(
     let finished = false;
     let bytes = 0;
     const stdout: Buffer[] = [];
+    const tailLimit = 64 * 1024;
+    let tail = Buffer.alloc(0);
     let escalation: NodeJS.Timeout | undefined;
     let giveUp: NodeJS.Timeout | undefined;
     function finish(exitCode: number | null, signal: NodeJS.Signals | null) {
@@ -93,6 +97,7 @@ export async function observeChild(
         exitCode,
         signal,
         stdout: Buffer.concat(stdout).toString('utf8'),
+        ...(policy.captureTail ? { outputTail: tail.toString('utf8') } : {}),
         ...(failure ? { failure } : {}),
       });
     }
@@ -127,6 +132,11 @@ export async function observeChild(
     }
     function collect(chunk: Buffer, keep: boolean) {
       if (failure || finished) return;
+      if (policy.captureTail)
+        tail = Buffer.concat([
+          tail.subarray(Math.max(0, tail.length + chunk.length - tailLimit)),
+          chunk.subarray(-tailLimit),
+        ]);
       bytes += chunk.length;
       if (bytes > policy.outputLimit)
         stop(`${policy.label} exceeded its output limit.`);

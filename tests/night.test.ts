@@ -7,10 +7,13 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { progress } from '../src/night/artifacts.js';
 import { nightCli } from '../src/night/cli.js';
@@ -19,7 +22,9 @@ import {
   discoverZones,
   ensureDisk,
   executeJob,
+  nightScratch,
   preflight,
+  PreflightError,
   prepareImages,
   type Command,
 } from '../src/night/containers.js';
@@ -32,6 +37,7 @@ import {
 import { runNight, type NightPaths } from '../src/night/run.js';
 import { supervise } from '../src/night/supervisor.js';
 import { replayTarget } from '../src/runner/replay-target.js';
+import { nightMigration } from '../src/storage/night-migration.js';
 import { NightStore } from '../src/storage/night-store.js';
 import { mockResult } from './fixtures/tirion-replay.js';
 
@@ -54,6 +60,7 @@ let paths: NightPaths;
 
 beforeEach(() => {
   root = mkdtempSync(join(realpathSync(tmpdir()), 'greenwitness-night-'));
+  vi.stubEnv('HOME', root);
   paths = {
     directory: join(root, 'night'),
     scratch: join(root, 'scratch'),
@@ -71,7 +78,19 @@ afterEach(() => {
   store.close();
   rmSync(root, { recursive: true, force: true });
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
+
+function outputMount(args: string[]) {
+  const mount = args.find((arg) => arg.startsWith('type=bind,'));
+  const path = mount?.split('source=')[1]?.split(',target=')[0];
+  if (!path) throw new Error('Missing mock mount');
+  return path;
+}
+
+function isCanary(args: string[]) {
+  return args.some((arg) => arg.endsWith('-canary'));
+}
 
 function fakeCommands() {
   return vi.fn<Command>(async (tool, args) => {
@@ -94,10 +113,15 @@ function fakeCommands() {
       );
     }
     if (args[0] === 'run') {
+      if (isCanary(args)) {
+        writeFileSync(
+          join(outputMount(args), 'report.json'),
+          'greenwitness-output-ok',
+        );
+        return ok();
+      }
       if (args.includes('node')) return ok(JSON.stringify(zones));
-      const mount = args.find((arg) => arg.startsWith('type=bind,'));
-      const path = mount?.split('source=')[1]?.split(',target=')[0];
-      if (!path) throw new Error('Missing mock mount');
+      const path = outputMount(args);
       const failed = args.includes(buggy) && args.includes('TZ=Asia/Tokyo');
       writeFileSync(
         join(path, 'report.json'),
@@ -367,27 +391,45 @@ it.each([
 it('runs the pinned inventory and rejects missing cache, bad digests, bad tags and duplicate zones early', async () => {
   const commands = fakeCommands();
   expect(
-    await preflight(commands, config, paths.directory, paths.mirror),
+    await preflight(
+      commands,
+      config,
+      paths.directory,
+      paths.mirror,
+      paths.scratch,
+    ),
   ).toEqual({ mirror: paths.mirror, images: [baseImage] });
   expect(await discoverZones(commands, id)).toEqual([...zones].sort());
   const unavailable = vi
     .fn<Command>()
     .mockResolvedValue({ exitCode: 1, stdout: '' });
   await expect(
-    preflight(unavailable, config, paths.directory, paths.mirror),
+    preflight(
+      unavailable,
+      config,
+      paths.directory,
+      paths.mirror,
+      paths.scratch,
+    ),
   ).rejects.toThrow('Docker is not reachable');
   expect(() => ensureDisk(paths.directory, 1_000_000)).toThrow(
     'Insufficient free disk',
   );
   await expect(
-    preflight(commands, config, paths.directory, join(root, 'absent')),
+    preflight(
+      commands,
+      config,
+      paths.directory,
+      join(root, 'absent'),
+      paths.scratch,
+    ),
   ).rejects.toThrow('cache missing');
   const badImage = vi
     .fn<Command>()
     .mockResolvedValueOnce(ok())
     .mockResolvedValueOnce(ok('[]'));
   await expect(
-    preflight(badImage, config, paths.directory, paths.mirror),
+    preflight(badImage, config, paths.directory, paths.mirror, paths.scratch),
   ).rejects.toThrow('Could not verify local registry digest');
   const badTag = vi
     .fn<Command>()
@@ -395,7 +437,7 @@ it('runs the pinned inventory and rejects missing cache, bad digests, bad tags a
     .mockResolvedValueOnce(ok(JSON.stringify([baseImage])))
     .mockResolvedValueOnce(ok(buggy));
   await expect(
-    preflight(badTag, config, paths.directory, paths.mirror),
+    preflight(badTag, config, paths.directory, paths.mirror, paths.scratch),
   ).rejects.toThrow('unexpected commit');
   await expect(
     discoverZones(
@@ -449,7 +491,10 @@ it('builds missing dependency images and passes their immutable IDs rather than 
     .mockResolvedValue({ exitCode: null, stdout: '', failure: 'timeout' });
   expect(
     await executeJob(broken, id, job, images, config, paths.scratch),
-  ).toEqual(inconclusive('timeout'));
+  ).toEqual({
+    ...inconclusive('timeout'),
+    container: { exitCode: null, tail: [] },
+  });
   expect(
     (await executeJob(broken, id, job, new Map(), config, paths.scratch))
       .status,
@@ -550,6 +595,340 @@ it('resumes manually without losing its queue, and an intentional stop leaves wo
   expect([...store.events(id)].map((event) => event.kind)).toContain(
     'supervisor_stop',
   );
+});
+
+it('defaults to home scratch and rejects outside paths and symlink escapes before Docker', async () => {
+  expect(configSchema.parse({}).minFreeGb).toBe(3);
+  expect(nightScratch(undefined, id)).toBe(
+    join(root, '.greenwitness/night-scratch', id),
+  );
+  expect(nightScratch('~/custom', id)).toBe(join(root, 'custom', id));
+  const outside = `${root}-sibling`;
+  const run = fakeCommands();
+  await expect(
+    preflight(run, config, paths.directory, paths.mirror, outside),
+  ).rejects.toThrow('under your home');
+  expect(existsSync(outside)).toBe(false);
+  const link = join(root, 'escape');
+  symlinkSync(dirname(root), link);
+  expect(() => nightScratch(link, id)).toThrow('under your home');
+  expect(run).not.toHaveBeenCalled();
+});
+
+it('tests the identical offline output mount before jobs and restores 0700 before removal', async () => {
+  store.create(id, config);
+  const baseline = fakeCommands();
+  const mounts = new Map<string, string>();
+  const run = vi.fn<Command>(async (tool, args, timeout) => {
+    if (args[0] === 'run' && (isCanary(args) || args.includes('vitest'))) {
+      const output = outputMount(args);
+      expect(statSync(output).mode & 0o777).toBe(0o777);
+      mounts.set(args[args.indexOf('--name') + 1]!, output);
+    }
+    const output = mounts.get(args[3] ?? '');
+    if (args[0] === 'container' && output)
+      expect(statSync(output).mode & 0o777).toBe(0o700);
+    return baseline(tool, args, timeout);
+  });
+  await runNight(
+    store,
+    id,
+    paths,
+    run,
+    vi.fn<Planner>().mockResolvedValue({ tokens: 0 }),
+  );
+  const runs = run.mock.calls
+    .map(([, args]) => args)
+    .filter((args) => args[0] === 'run');
+  expect(isCanary(runs[0]!)).toBe(true);
+  const job = runs.find((args) => args.includes('vitest'))!;
+  for (const args of [runs[0]!, job]) {
+    expect(args[args.indexOf('--network') + 1]).toBe('none');
+    expect(args[args.indexOf('--user') + 1]).toBe('1000:1000');
+    expect(args[args.indexOf('--mount') + 1]).toBe(
+      `type=bind,source=${outputMount(args)},target=/out`,
+    );
+  }
+  expect([...mounts.values()].every((path) => !existsSync(path))).toBe(true);
+});
+
+it.each([0, 1])(
+  'aborts before jobs if the output canary produces no host file (exit %i)',
+  async (exitCode) => {
+    store.create(id, config);
+    const baseline = fakeCommands();
+    const run = vi.fn<Command>((tool, args, timeout) =>
+      args[0] === 'run' && isCanary(args)
+        ? Promise.resolve({ exitCode, stdout: '' })
+        : baseline(tool, args, timeout),
+    );
+    const planner = vi.fn<Planner>();
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    await runNight(store, id, paths, run, planner);
+    expect(store.night(id).status).toBe('aborted');
+    expect([...store.events(id)].at(-1)?.data).toMatchObject({
+      reason: expect.stringContaining('output mount canary failed'),
+    });
+    expect(run.mock.calls.filter(([, args]) => args[0] === 'run')).toHaveLength(
+      1,
+    );
+    expect(planner).not.toHaveBeenCalled();
+  },
+);
+
+it.each([undefined, '{malformed'])(
+  'records a sanitized 40-line tail and exit code for report %s',
+  async (report) => {
+    store.create(id, config);
+    store.seed(id, 'A', matrix('A', zones, [baseImage]), zones);
+    const job = store.claim(id)!;
+    const run = vi.fn<Command>(async (_tool, args) => {
+      if (args[0] !== 'run') return ok();
+      if (report) writeFileSync(join(outputMount(args), 'report.json'), report);
+      return {
+        exitCode: 7,
+        stdout: 'not the combined tail',
+        outputTail: [
+          ...Array.from({ length: 44 }, (_, index) => `line ${index}`),
+          `\u001B[31mEACCES at ${paths.scratch}: TOKEN=private-value\u001B[0m`,
+        ].join('\n'),
+      };
+    });
+    const result = await executeJob(
+      run,
+      id,
+      job,
+      new Map([[baseImage, { buggy, fixed }]]),
+      config,
+      paths.scratch,
+    );
+    expect(result).toMatchObject({
+      status: 'inconclusive',
+      diagnostics: [expect.stringContaining(report ? 'invalid' : 'Missing')],
+      container: { exitCode: 7 },
+    });
+    expect(result.container?.tail).toHaveLength(40);
+    expect(result.container?.tail[0]).toBe('line 5');
+    expect(result.container?.tail.at(-1)).toBe(
+      'EACCES at [path]: TOKEN=[redacted]',
+    );
+  },
+);
+
+it('refunds matching failures, backs off with timestamps, then stops after four pauses', async () => {
+  store.create(id, config);
+  const baseline = fakeCommands();
+  let launches = 0;
+  const run = vi.fn<Command>(async (tool, args, timeout) =>
+    args.includes('vitest')
+      ? { exitCode: 1, stdout: `EACCES /out/report.json (${++launches}ms)` }
+      : baseline(tool, args, timeout),
+  );
+  const wait = vi.fn(async (ms: number) => {
+    const event = [...store.events(id)].at(-1)!;
+    expect(event).toMatchObject({
+      kind: 'systemic_pause',
+      at: new Date(at).toISOString(),
+      data: { delayMs: ms },
+    });
+    expect(store.counts(id)).toMatchObject({
+      queued: 4,
+      quarantined: 0,
+      running: 0,
+    });
+    expect(store.queued(id).every((job) => job.attempts === 0)).toBe(true);
+    expect(
+      readFileSync(join(paths.directory, 'timeline.jsonl'), 'utf8'),
+    ).toContain('systemic_pause');
+    at += ms;
+  });
+  await runNight(
+    store,
+    id,
+    paths,
+    run,
+    vi.fn<Planner>().mockResolvedValue({ tokens: 0 }),
+    { wait },
+  );
+  expect(launches).toBe(20);
+  expect(wait.mock.calls.flat()).toEqual(
+    [5, 10, 20, 20].map((n) => n * 60_000),
+  );
+  expect(store.night(id).status).toBe('systemic_failure');
+  const events = [...store.events(id)];
+  expect(events.at(-1)?.data).toMatchObject({
+    reason: expect.stringContaining('four pauses'),
+  });
+  const artifacts = events.flatMap((event) =>
+    event.kind === 'job_end'
+      ? [(event.data as { resultPath: string }).resultPath]
+      : [],
+  );
+  expect(new Set(artifacts).size).toBe(20);
+  for (const path of artifacts)
+    expect(existsSync(join(paths.directory, path))).toBe(true);
+});
+
+it('resets backoff on a conclusive job', async () => {
+  store.create(id, config);
+  const baseline = fakeCommands();
+  let launches = 0;
+  const run = vi.fn<Command>(async (tool, args, timeout) => {
+    if (args.includes('vitest')) {
+      launches++;
+      if (launches <= 11 && launches !== 6)
+        return { exitCode: 1, stdout: 'same cause' };
+    }
+    return baseline(tool, args, timeout);
+  });
+  const wait = vi.fn(async (ms: number) => {
+    at += ms;
+  });
+  await runNight(
+    store,
+    id,
+    paths,
+    run,
+    vi.fn<Planner>().mockResolvedValue({ tokens: 0 }),
+    { wait },
+  );
+  expect(wait.mock.calls.flat()).toEqual([300_000, 300_000]);
+  expect(store.night(id).status).toBe('completed');
+});
+
+it('counts only consecutive failures with the same signature, not just the same exit code', async () => {
+  store.create(id, config);
+  const baseline = fakeCommands();
+  let launches = 0;
+  const run = vi.fn<Command>((tool, args, timeout) =>
+    args.includes('vitest')
+      ? Promise.resolve({
+          exitCode: 1,
+          stdout: ++launches % 2 ? 'permission denied' : 'reporter crashed',
+        })
+      : baseline(tool, args, timeout),
+  );
+  const wait = vi.fn();
+  await runNight(
+    store,
+    id,
+    paths,
+    run,
+    vi.fn<Planner>().mockResolvedValue({ tokens: 0 }),
+    { wait },
+  );
+  expect(launches).toBe(16);
+  expect(wait).not.toHaveBeenCalled();
+  expect(store.counts(id).quarantined).toBe(8);
+  expect(store.night(id).status).toBe('completed');
+});
+
+it('resumes a recorded systemic pause without forgetting its deadline', async () => {
+  store.create(id, config);
+  const baseline = fakeCommands();
+  const broken = vi.fn<Command>((tool, args, timeout) =>
+    args.includes('vitest')
+      ? Promise.resolve({ exitCode: 1, stdout: 'permission denied' })
+      : baseline(tool, args, timeout),
+  );
+  const planner = vi.fn<Planner>().mockResolvedValue({ tokens: 0 });
+  await expect(
+    runNight(store, id, paths, broken, planner, {
+      wait: async () => {
+        throw new Error('worker interrupted');
+      },
+    }),
+  ).rejects.toThrow('worker interrupted');
+  const pause = store.pendingSystemicPause(id)!;
+  expect(pause).toMatchObject({ number: 1, delayMs: 300_000 });
+  expect(store.restart(id, 'worker interrupted', 1)).toBe(true);
+  at += 60_000;
+  const wait = vi.fn(async (ms: number) => {
+    at += ms;
+  });
+  await runNight(store, id, paths, baseline, planner, { wait });
+  expect(wait).toHaveBeenCalledExactlyOnceWith(240_000);
+  expect(store.night(id).status).toBe('completed');
+});
+
+it.each([true, false])(
+  'rechecks both filesystems after a disk pause (recovers: %s)',
+  async (recovers) => {
+    const settings = configSchema.parse({ ...config, minFreeGb: 2 });
+    store.create(id, settings);
+    const run = fakeCommands();
+    let low = true;
+    const checkDisk = vi.fn((path: string) => {
+      if (path === paths.scratch && low)
+        throw new PreflightError('Insufficient free disk: need 2 GiB.');
+    });
+    const wait = vi.fn(async () => {
+      expect(run.mock.calls.some(([, args]) => args.includes('vitest'))).toBe(
+        false,
+      );
+      expect(store.counts(id).running).toBe(0);
+      low = !recovers;
+    });
+    await runNight(
+      store,
+      id,
+      paths,
+      run,
+      vi.fn<Planner>().mockResolvedValue({ tokens: 0 }),
+      { checkDisk, wait },
+    );
+    expect(wait).toHaveBeenCalledExactlyOnceWith(300_000);
+    for (const path of [paths.directory, paths.scratch])
+      expect(checkDisk).toHaveBeenCalledWith(path, 2);
+    expect([...store.events(id)]).toContainEqual(
+      expect.objectContaining({
+        kind: 'disk_pause',
+        at: new Date(at).toISOString(),
+      }),
+    );
+    expect(store.night(id).status).toBe(recovers ? 'completed' : 'disk_low');
+    if (!recovers) {
+      expect(store.queued(id).every((job) => job.attempts === 0)).toBe(true);
+      expect([...store.events(id)].at(-1)?.data).toMatchObject({
+        reason: expect.stringContaining('remained below'),
+      });
+    }
+  },
+);
+
+it('upgrades an existing SQLite night without losing child jobs or events', () => {
+  const path = join(root, 'legacy.sqlite');
+  const old = new DatabaseSync(path);
+  old.exec(nightMigration.replace(",'systemic_failure','disk_low'", ''));
+  old
+    .prepare(
+      "INSERT INTO night_runs (id,config_hash,config,started_at,status) VALUES (?, '', '{}', 0, 'running')",
+    )
+    .run(id);
+  old
+    .prepare(
+      "INSERT INTO night_events(night_id,at,kind,data) VALUES (?,0,'heartbeat','{}')",
+    )
+    .run(id);
+  old
+    .prepare(
+      "INSERT INTO night_jobs(night_id,stage,target,version,tag,kind,environment,repeat,status) VALUES (?,'A','target','buggy','tag','targeted','{}',0,'queued')",
+    )
+    .run(id);
+  old.close();
+  const upgraded = new NightStore(path);
+  try {
+    upgraded.terminal(id, 'disk_low');
+    expect(upgraded.night(id).status).toBe('disk_low');
+    expect(upgraded.counts(id).queued).toBe(1);
+    expect([...upgraded.events(id)].map(({ kind }) => kind)).toEqual([
+      'heartbeat',
+      'night_end',
+    ]);
+    expect(upgraded.db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  } finally {
+    upgraded.close();
+  }
 });
 
 it('reports CLI status without calling Docker or Tirion and rejects mixed options', async () => {

@@ -1,11 +1,22 @@
-export const nightMigration = `
-CREATE TABLE IF NOT EXISTS night_runs (
+const nightRunsColumns = `
   id TEXT PRIMARY KEY, config_hash TEXT NOT NULL, config TEXT NOT NULL,
-  started_at INTEGER NOT NULL, finished_at INTEGER, status TEXT NOT NULL CHECK(status IN ('running','completed','aborted')),
+  started_at INTEGER NOT NULL, finished_at INTEGER, status TEXT NOT NULL CHECK(status IN ('running','completed','aborted','systemic_failure','disk_low')),
   zones TEXT, restarts INTEGER NOT NULL DEFAULT 0,
   calls INTEGER NOT NULL DEFAULT 0, tokens INTEGER NOT NULL DEFAULT 0, unknown INTEGER NOT NULL DEFAULT 0,
   planner_at INTEGER, planner_jobs INTEGER NOT NULL DEFAULT 0, budget_stop TEXT
-) STRICT;
+`;
+
+// SQLite cannot widen a CHECK constraint in place. Run with foreign keys disabled
+// outside the transaction so the child tables keep their references to night_runs.
+export const nightStatusMigration = `
+CREATE TABLE night_runs_next (${nightRunsColumns}) STRICT;
+INSERT INTO night_runs_next SELECT * FROM night_runs;
+DROP TABLE night_runs;
+ALTER TABLE night_runs_next RENAME TO night_runs;
+`;
+
+export const nightMigration = `
+CREATE TABLE IF NOT EXISTS night_runs (${nightRunsColumns}) STRICT;
 CREATE TABLE IF NOT EXISTS night_jobs (
   id INTEGER PRIMARY KEY, night_id TEXT NOT NULL REFERENCES night_runs(id),
   stage TEXT NOT NULL CHECK(stage IN ('A','B')), target TEXT NOT NULL,

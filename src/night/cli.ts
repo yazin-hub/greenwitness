@@ -8,7 +8,7 @@ import { openStateLock, stateRoot } from '../runner/baseline-state.js';
 import { NightStore } from '../storage/night-store.js';
 import { progress } from './artifacts.js';
 import { configSchema } from './config.js';
-import { command } from './containers.js';
+import { command, nightScratch } from './containers.js';
 import { parseJson } from './logic.js';
 import { tirionPlanner } from './planner.js';
 import { runNight } from './run.js';
@@ -53,7 +53,7 @@ export async function nightCli(args: string[], root = process.cwd()) {
       join(root, 'runs', 'nights', id),
       settings !== undefined,
     );
-    const scratch = stateRoot(join(data, 'scratch'), settings !== undefined);
+    const scratch = nightScratch(current.scratchRoot, id);
     const paths = {
       directory,
       scratch,
