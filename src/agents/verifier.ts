@@ -9,15 +9,15 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
-  tzScript,
   validatePatch,
   type CandidatePatch,
+  type PatchResult,
 } from './engineer-patch.js';
 import {
   conditions,
   decideVerdict,
-  repeats,
   type Condition,
+  type TrialOutcome,
   type Verdict,
   type VerdictInput,
   type VerifierRun,
@@ -55,43 +55,64 @@ interface VerifyOptions {
 }
 
 const assertions = /\b(?:AssertionError|ERR_ASSERTION)\b/;
-const relevant = /\b(?:getISOWeek|getWeek)\b/;
 
 function classifyRun(
   result: ProcessResult,
   redactions: readonly string[],
-): VerifierRun {
+  condition: Condition,
+): TrialOutcome {
   const clean = sanitizeOutput(result.output, redactions, Infinity);
-  const highlights = clean
-    .filter((line) => assertions.test(line) || relevant.test(line))
-    .slice(-15);
-  const output = [...new Set([...highlights, ...clean.slice(-25)])].join('\n');
-  const assertion = clean.some((line) => assertions.test(line));
-  if (!result.interrupted && result.exitCode === 0)
-    return { status: 'pass', output };
-  if (!result.interrupted && result.exitCode === 1 && assertion)
-    return { status: 'fail', output };
-  return { status: 'inconclusive', output };
+  const { exitCode } = result;
+  const run = { output: clean.join('\n'), exitCode };
+  if (result.interrupted || exitCode === null)
+    return { status: 'inconclusive', ...run };
+  if (exitCode === 0) return { status: 'pass', ...run };
+  if (
+    condition === 'B' ||
+    (exitCode === 1 && clean.some((line) => assertions.test(line)))
+  )
+    return { status: 'fail', ...run };
+  return { status: 'inconclusive', ...run };
 }
 
 function trials(
-  execute: Execute,
+  { execute, target }: VerifyOptions,
   id: string,
   condition: Condition,
   image: string,
   redactions: readonly string[],
   runs: VerifierRun[],
 ) {
-  for (let repeat = 0; repeat < repeats; repeat++) {
+  for (let repeat = 0; repeat < target.verifier.repeats; repeat++) {
     const name = `greenwitness-${id}-${condition.toLowerCase()}-${repeat + 1}`;
-    const result = execute(
-      'docker',
-      [...isolatedTestArgs(name), image, 'bash', 'scripts/test/tz.sh'],
-      90_000,
-    );
+    const startedAt = new Date().toISOString();
+    let result: ProcessResult = {
+      exitCode: null,
+      output: '',
+      interrupted: true,
+    };
+    try {
+      result = execute(
+        'docker',
+        [
+          ...isolatedTestArgs(name),
+          image,
+          'bash',
+          '-x',
+          target.patchAllowlist.script,
+        ],
+        target.verifier.timeoutMs,
+      );
+    } finally {
+      const finishedAt = new Date().toISOString();
+      runs.push({
+        ...classifyRun(result, redactions, condition),
+        startedAt,
+        finishedAt,
+      });
+    }
     if (result.interrupted)
       execute('docker', ['container', 'rm', '-f', name], 10_000);
-    runs.push(classifyRun(result, redactions));
   }
 }
 
@@ -185,11 +206,12 @@ export function verifier(
   const runs: TrialResults = { A: [], B: [], C: [], patchApplicable: true };
   const { execute, target } = options;
   let digest: string | null = null;
+  let validated: PatchResult | null = null;
   const id = randomUUID();
   const redactions = [directory, ...options.pathsToRedact];
   const recorded = new Set<Condition>();
   const runCondition = (condition: Condition, image: string) => {
-    trials(execute, id, condition, image, redactions, runs[condition]);
+    trials(options, id, condition, image, redactions, runs[condition]);
     options.record(condition, runs[condition]);
     recorded.add(condition);
   };
@@ -199,14 +221,15 @@ export function verifier(
     const fixed = prepareVersion(options, directory, 'fixed');
     const path = join(directory, 'candidate.patch');
     writeFileSync(path, patch.patch, { mode: 0o600 });
-    const script = join(buggy.source, tzScript);
+    const script = join(buggy.source, target.patchAllowlist.script);
     const before = readFileSync(script, 'utf8');
-    const validated = applyPatch(execute, [buggy.source, fixed.source], path)
+    validated = applyPatch(execute, [buggy.source, fixed.source], path)
       ? validatePatch(
           patch.patch,
           before,
           readFileSync(script, 'utf8'),
           (text) => redactReplayText(text, redactions),
+          target.patchAllowlist,
         )
       : null;
     runs.patchApplicable = validated?.status === 'ready';
@@ -257,7 +280,13 @@ export function verifier(
     if (!recorded.has(condition)) options.record(condition, runs[condition]);
   return {
     runs,
-    verdict: decideVerdict(runs),
+    verdict: decideVerdict(
+      runs,
+      validated?.status === 'ready'
+        ? validated.testEvidence
+        : { commands: [], files: [] },
+      target.verifier.repeats,
+    ),
     imageDigest: digest,
   };
 }

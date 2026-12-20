@@ -11,6 +11,10 @@ const [accepted] = investigatorResult.options;
 const trial = z.object({
   status: z.enum(['pass', 'fail', 'inconclusive']),
   output: z.string(),
+  // Older checkpoints did not record exit codes or trial times.
+  exitCode: z.number().int().nullable().default(null),
+  startedAt: z.iso.datetime().nullable().default(null),
+  finishedAt: z.iso.datetime().nullable().default(null),
 });
 const verification = z.object({
   imageDigest: digestSchema.nullable().default(null),

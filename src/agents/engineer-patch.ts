@@ -1,5 +1,10 @@
-export const tzScript = 'scripts/test/tz.sh';
-const limit = 150;
+import { canonicalZone } from './time-zone.js';
+import type { PatchTestEvidence } from './verifier-output.js';
+
+import { dateFnsPatchAllowlist } from '../runner/date-fns-target.js';
+
+export const tzScript = dateFnsPatchAllowlist.script;
+type PatchAllowlist = typeof dateFnsPatchAllowlist;
 
 export interface PatchFile {
   path: string;
@@ -11,17 +16,20 @@ export interface CandidatePatch {
   files: PatchFile[];
 }
 export type PatchResult =
-  | ({ status: 'ready' } & CandidatePatch)
+  | ({ status: 'ready'; testEvidence: PatchTestEvidence } & CandidatePatch)
   | { status: 'inconclusive'; reason: string };
 
 function reject(reason: string): PatchResult {
   return { status: 'inconclusive', reason };
 }
 
-function allowedPath(path: string): boolean {
+function allowedPath(path: string, policy: PatchAllowlist): boolean {
   return (
-    path === tzScript ||
-    /^test\/dst\/(?:[\w-][\w.-]*\/)*[\w-][\w.-]*$/.test(path)
+    path === policy.script ||
+    (path.startsWith(policy.testDirectory) &&
+      /^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*$/u.test(
+        path.slice(policy.testDirectory.length),
+      ))
   );
 }
 
@@ -65,11 +73,27 @@ function newTextFile(
   );
 }
 
+const testCommand =
+  /^env TZ=([A-Za-z][A-Za-z0-9_+/-]*) npx tsx \.\/([\w./-]+\.ts)$/u;
+
+function allowedScriptLine(line: string, files: ReadonlySet<string>): boolean {
+  if (/^[ \t]*(?:#.*)?$/u.test(line) || /^echo "[^"$`\\\r\n]*"$/u.test(line))
+    return true;
+  const match = testCommand.exec(line);
+  return (
+    !!match?.[1] &&
+    !!match[2] &&
+    files.has(match[2]) &&
+    !!canonicalZone(match[1])
+  );
+}
+
 export function validatePatch(
   patch: string,
   before: string,
   after: string,
   redact: (text: string) => string,
+  policy = dateFnsPatchAllowlist,
 ): PatchResult {
   if (!patch.trim()) return reject('empty_patch');
   if (patch !== redact(patch)) return reject('unsafe_patch_content');
@@ -77,10 +101,10 @@ export function validatePatch(
   const seen = new Set<string>();
   for (const section of patch.split(/(?=^diff --git )/m)) {
     const { path, modes, added, removed, binary } = inspectSection(section);
-    if (!path || seen.has(path) || !allowedPath(path))
+    if (!path || seen.has(path) || !allowedPath(path, policy))
       return reject('path_not_allowed');
     seen.add(path);
-    if (path === tzScript) {
+    if (path === policy.script) {
       if (binary || modes.length || !isAppend(before, after, removed))
         return reject('script_not_append_only');
     } else if (!newTextFile(modes, removed, binary)) {
@@ -93,6 +117,20 @@ export function validatePatch(
     0,
   );
   if (!changed) return reject('empty_patch');
-  if (changed > limit) return reject('patch_too_large');
-  return { status: 'ready', patch, files };
+  if (changed > policy.maxChangedLines) return reject('patch_too_large');
+  const offset = before.length + Number(!before.endsWith('\n'));
+  const appended = seen.has(policy.script)
+    ? after.slice(offset).split('\n')
+    : [];
+  seen.delete(policy.script);
+  if (appended.some((line) => !allowedScriptLine(line, seen)))
+    return reject('script_command_not_allowed');
+  const upstream = new Set(before.split('\n'));
+  const testEvidence = {
+    commands: appended.filter(
+      (line) => testCommand.test(line) && !upstream.has(line),
+    ),
+    files: [...seen],
+  };
+  return { status: 'ready', patch, files, testEvidence };
 }

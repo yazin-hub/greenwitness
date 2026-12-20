@@ -1,16 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
   decideVerdict,
-  type VerifierRun,
+  type TrialOutcome,
   type VerdictInput,
 } from '../src/agents/verifier-verdict.js';
 
-const pass: VerifierRun = { status: 'pass', output: '' };
-const fail: VerifierRun = {
+const file = 'test/dst/example.ts';
+const command = `env TZ=UTC npx tsx ./${file}`;
+const evidence = { commands: [command], files: [file] };
+const pass: TrialOutcome = { status: 'pass', exitCode: 0, output: '' };
+const fail: TrialOutcome = {
   status: 'fail',
-  output: 'AssertionError in getISOWeek',
+  exitCode: 1,
+  output: `+ ${command}\nAssertionError: failed\n    at assert (/replay/${file}:1:1)\n  actual: 16,\n  expected: 17,`,
 };
-const repeat = (run: VerifierRun) => [run, run, run];
+const repeat = (run: TrialOutcome) => [run, run, run];
 const green: VerdictInput = {
   A: repeat(pass),
   B: repeat(fail),
@@ -27,8 +31,8 @@ describe('Verifier verdict', () => {
       'bug_detected_only_on_buggy_tag',
     ],
     [
-      'also recognizes getWeek',
-      { B: repeat({ status: 'fail', output: 'getWeek failed' }) },
+      'accepts a nonzero exit other than 1',
+      { B: repeat({ ...fail, exitCode: 2 }) },
       'accepted',
       'bug_detected_only_on_buggy_tag',
     ],
@@ -46,13 +50,13 @@ describe('Verifier verdict', () => {
     ],
     [
       'rejects an unrelated failure',
-      { B: repeat({ status: 'fail', output: 'Other assertion' }) },
+      { B: repeat({ ...fail, output: 'Other assertion' }) },
       'rejected',
       'failure_unrelated',
     ],
     [
       'rejects if even one failure is unrelated',
-      { B: [fail, fail, { status: 'fail', output: 'Other assertion' }] },
+      { B: [fail, fail, { ...fail, output: 'Other assertion' }] },
       'rejected',
       'failure_unrelated',
     ],
@@ -69,14 +73,14 @@ describe('Verifier verdict', () => {
       'infrastructure',
     ],
     [
-      'requires unanimous repeats',
-      { B: [fail, pass, fail] },
-      'inconclusive',
-      'infrastructure',
+      'rejects if even one B repeat exits zero',
+      { B: [fail, { ...fail, exitCode: 0 }, fail] },
+      'rejected',
+      'patch_does_not_detect_bug',
     ],
     [
       'does not count infrastructure failures as test failures',
-      { A: repeat({ status: 'inconclusive', output: '' }) },
+      { A: repeat({ ...pass, status: 'inconclusive', exitCode: null }) },
       'inconclusive',
       'infrastructure',
     ],
@@ -89,7 +93,7 @@ describe('Verifier verdict', () => {
   ] satisfies [string, Partial<VerdictInput>, string, string][])(
     '%s',
     (_name, overrides, status, reason) => {
-      expect(decideVerdict({ ...green, ...overrides })).toEqual({
+      expect(decideVerdict({ ...green, ...overrides }, evidence, 3)).toEqual({
         status,
         reason,
       });

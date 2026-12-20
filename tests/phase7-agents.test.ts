@@ -26,8 +26,10 @@ import {
   tirionResult,
 } from './fixtures/tirion-replay.js';
 
-const scriptPatch = `diff --git a/${tzScript} b/${tzScript}\nindex abc..def 100755\n--- a/${tzScript}\n+++ b/${tzScript}\n@@ -1 +1,2 @@\n-old\n\\ No newline at end of file\n+old\n+new\n`;
 const dst = 'test/dst/getISOWeek/basic.ts';
+const command = `env TZ=UTC npx tsx ./${dst}`;
+const scriptPatch = `diff --git a/${tzScript} b/${tzScript}\nindex abc..def 100755\n--- a/${tzScript}\n+++ b/${tzScript}\n@@ -1 +1,2 @@\n-old\n\\ No newline at end of file\n+old\n+${command}\n`;
+const testEvidence = { commands: [command], files: [dst] };
 const engineerFiles = [
   'scripts/test/tz.sh',
   'test/dst/eachDayOfInterval/basic.ts',
@@ -46,12 +48,16 @@ const patch: CandidatePatch = {
 };
 const validate = (
   diff: string,
-  after = 'old\nnew\n',
+  after = `old\n${command}\n`,
   redact = (text: string) => text,
 ) => validatePatch(diff, 'old', after, redact);
 
 it('accepts new DST files and a true append after a missing final newline', () => {
-  expect(validate(patch.patch)).toEqual({ status: 'ready', ...patch });
+  expect(validate(patch.patch)).toEqual({
+    status: 'ready',
+    ...patch,
+    testEvidence,
+  });
 });
 it.each([
   ['', '', 'empty_patch'],
@@ -82,6 +88,63 @@ it.each([
 ])('rejects invalid patch %#', (diff, after, reason) => {
   expect(validate(diff, after)).toEqual({ status: 'inconclusive', reason });
 });
+it.each([
+  `env TZ=UTC npx tsx ./${dst} | cat`,
+  `env TZ=UTC npx tsx ./${dst}; true`,
+  `env TZ=UTC npx tsx ./${dst} && true`,
+  'echo "$(date)"',
+  'echo "`date`"',
+  'echo "$HOME"',
+  'echo "text" > file',
+  'echo "unfinished',
+  'echo "text\\\\"',
+  'true',
+  `env TZ=Not/AZone npx tsx ./${dst}`,
+  `env TZ=+01:00 npx tsx ./${dst}`,
+  'env TZ=UTC npx tsx ./test/dst/old.ts',
+  'env TZ=UTC npx tsx ./test/dst/fixture.json',
+])('rejects an unsupported tz.sh append: %s', (line) => {
+  expect(
+    validate(
+      scriptPatch.replace(`+${command}`, `+${line}`) +
+        addedFile(dst) +
+        addedFile('test/dst/fixture.json'),
+      `old\n${line}\n`,
+    ),
+  ).toEqual({ status: 'inconclusive', reason: 'script_command_not_allowed' });
+});
+
+it('allows only harmless text and commands for newly added tests', () => {
+  const append = `\n# comment\necho "Checking date-fns ✅"\nenv TZ=America/St_Johns npx tsx ./${dst}`;
+  expect(
+    validate(
+      scriptPatch.replace(
+        `+${command}`,
+        append
+          .split('\n')
+          .map((line) => `+${line}`)
+          .join('\n'),
+      ) + addedFile(dst),
+      `old\n${append}\n`,
+    ),
+  ).toMatchObject({ status: 'ready' });
+});
+
+it('does not attribute a trace shared by the upstream script and the append to the patch', () => {
+  const duplicate = scriptPatch.replaceAll('old', command) + addedFile(dst);
+  expect(
+    validatePatch(
+      duplicate,
+      command,
+      `${command}\n${command}\n`,
+      (text) => text,
+    ),
+  ).toMatchObject({
+    status: 'ready',
+    testEvidence: { commands: [], files: [dst] },
+  });
+});
+
 it('rejects rather than writing a patch altered by redaction', () => {
   expect(validate(patch.patch, undefined, () => '[redacted]')).toMatchObject({
     reason: 'unsafe_patch_content',
@@ -140,7 +203,7 @@ function commands(
     )
       return { exitCode: 1, output: '' };
     if (tool === 'git' && args.includes('apply') && !args.includes('--check'))
-      writeFileSync(join(args[1]!, tzScript), 'old\nnew\n');
+      writeFileSync(join(args[1]!, tzScript), `old\n${command}\n`);
     if (tool === 'docker' && args[0] === 'image' && args[1] === 'inspect')
       return ok(
         args[3] === '{{.Id}}'
@@ -159,7 +222,7 @@ function commands(
         output:
           mode === 'no_assertion'
             ? 'Node missing'
-            : `AssertionError at ${dst} TOKEN=private-value`,
+            : `+ ${command}\nAssertionError: failed TOKEN=private-value\n    at assert (/replay/${dst}:2:1)\n  actual: 16,\n  expected: 17,`,
         interrupted: mode === 'interrupt',
       };
     }
@@ -197,7 +260,7 @@ it('supervises the Engineer and uses only the Git patch, not the result text', a
         )
         .sort();
       expect(readFileSync(join(repo, tzScript), 'utf8')).toBe('old');
-      writeFileSync(join(repo, tzScript), 'old\nnew\n');
+      writeFileSync(join(repo, tzScript), `old\n${testEvidence.commands[0]}\n`);
       return mockResult(command, {
         ...tirionResult,
         final_text: 'TOKEN=private-value',
@@ -213,7 +276,7 @@ it('supervises the Engineer and uses only the Git patch, not the result text', a
       },
       config,
     ),
-  ).toEqual({ status: 'ready', ...patch });
+  ).toEqual({ status: 'ready', ...patch, testEvidence });
   const args = run.mock.calls[0]?.[0].args ?? [];
   expect(args[1]).toContain('intentionally partial');
   expect(args[1]).toContain('Do not search for other files');
@@ -288,7 +351,7 @@ it('checks patch application on both tags before running three isolated trials p
     calls.findLastIndex(([, args]) => args.includes('--check')),
   );
   for (const [, args] of runs) {
-    expect(args.slice(-2)).toEqual(['bash', tzScript]);
+    expect(args.slice(-3)).toEqual(['bash', '-x', tzScript]);
     expect(args).toEqual(
       expect.arrayContaining(['--network', 'none', '--user', '1000:1000']),
     );
@@ -331,8 +394,6 @@ it('aborts the Verifier without building or running on a mismatched digest', () 
 
 it.each([
   ['fixed_conflict', 'patch_not_applicable'],
-  ['interrupt', 'infrastructure'],
-  ['no_assertion', 'infrastructure'],
   ['apply_error', 'infrastructure'],
   ['build_error', 'infrastructure'],
 ] as const)('marks %s inconclusive', (mode, reason) => {
@@ -345,6 +406,40 @@ it.each([
     expect(config.execute.mock.calls.some(([tool]) => tool === 'docker')).toBe(
       false,
     );
+});
+
+it('records times for an attempted trial even when the executor throws', () => {
+  const execute = commands();
+  const config = options(
+    vi.fn<Execute>((tool, args, timeout) => {
+      if (tool === 'docker' && args[0] === 'run')
+        throw new Error('Executor unavailable');
+      return execute(tool, args, timeout);
+    }),
+  );
+  const result = verifier(patch, config);
+  expect(result.runs.A).toEqual([
+    {
+      status: 'inconclusive',
+      output: '',
+      exitCode: null,
+      startedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/u),
+      finishedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/u),
+    },
+  ]);
+  expect(result.runs.B).toEqual([]);
+  expect(config.record).toHaveBeenCalledWith('A', result.runs.A);
+});
+
+it.each([
+  ['interrupt', 'infrastructure_error'],
+  ['no_assertion', 'failure_unrelated'],
+] as const)('rejects B trials with %s', (mode, reason) => {
+  const config = options(commands(mode));
+  expect(verifier(patch, config).verdict).toEqual({
+    status: 'rejected',
+    reason,
+  });
   if (mode === 'interrupt')
     expect(
       config.execute.mock.calls.filter(([, args]) => args[0] === 'container'),

@@ -12,7 +12,7 @@ export const decision = {
   rationale: 'The CI and shell script cover different environments.',
   evidence: [
     {
-      file: evidenceFiles[0],
+      file: evidenceFiles[0]!,
       observation: 'The matrix does not cover these zones.',
     },
   ],

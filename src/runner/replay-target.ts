@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { dateFnsFunctionTarget } from './date-fns-target.js';
+
+export { dateFnsFunctionTarget } from './date-fns-target.js';
 
 export const shaSchema = z.string().regex(/^[0-9a-f]{40}$/);
 export const digestSchema = z.string().regex(/^sha256:[0-9a-f]{64}$/);
@@ -6,40 +9,44 @@ const version = z.object({
   tag: z.string().regex(/^v\d+\.\d+\.\d+$/),
   sha: shaSchema,
 });
-export const replayTargetSchema = z.object({
-  id: z.literal('date-fns-isoweek'),
+const replayTargetBase = z.object({
+  id: z.string().regex(/^date-fns-[a-z][a-z0-9]*$/u),
   repo: z.literal('https://github.com/date-fns/date-fns'),
   versions: z.object({ buggy: version, fixed: version }),
   fix: shaSchema,
-  testFile: z.literal('src/getISOWeek/test.ts'),
+  testFile: z.string().regex(/^src\/[A-Za-z][A-Za-z0-9]*\/test\.ts$/u),
   zones: z.array(z.string()),
   repeats: z.literal(3),
   image: z.string(),
   expectedImageDigest: digestSchema,
 });
 
-export const replayTarget = replayTargetSchema.parse({
-  id: 'date-fns-isoweek',
-  repo: 'https://github.com/date-fns/date-fns',
-  versions: {
-    buggy: { tag: 'v3.3.0', sha: '3e4af151a9e31cb400f0b95f5ccbf5cac6bc081b' },
-    fixed: { tag: 'v3.3.1', sha: '35c18587805aa0e8cc780c87ebd2f961dcfe8a76' },
-  },
-  fix: '29394724f78d2c0ff23b3c6a9c93965eb5b0ac66',
-  testFile: 'src/getISOWeek/test.ts',
-  zones: ['UTC', 'America/New_York', 'Asia/Kolkata'],
-  repeats: 3,
-  image: 'node:20.11.0-bookworm-slim',
-  expectedImageDigest:
-    'sha256:ecc9a2581f8588014a49a523a9ed146d27963f6d988d11bd16bbdcb3598f5f98',
+export const replayTargetSchema = replayTargetBase.extend({
+  functionName: z.string(),
+  evidenceFiles: z.array(z.string()),
+  engineerFiles: z.array(z.string()),
+  patchAllowlist: z.object({
+    script: z.string(),
+    testDirectory: z.string(),
+    maxChangedLines: z.number().int().positive(),
+  }),
+  verifier: z.object({
+    repeats: z.number().int().positive(),
+    timeoutMs: z.number().int().positive(),
+  }),
 });
+
+export const replayTarget = replayTargetSchema.parse(
+  dateFnsFunctionTarget('getISOWeek'),
+);
 
 export type ReplayTarget = z.infer<typeof replayTargetSchema>;
 
 // Checkpoints written before pinning still describe the runtime they actually used.
 export const recordedReplayTargetSchema = z.union([
   replayTargetSchema,
-  replayTargetSchema.omit({ expectedImageDigest: true }).extend({
+  replayTargetBase,
+  replayTargetBase.omit({ expectedImageDigest: true }).extend({
     image: z.literal('node:20-bookworm-slim'),
   }),
 ]);

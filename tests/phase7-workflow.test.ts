@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import { defaultRunLimits, parseRunLimits } from '../src/config/run-budget.js';
 import {
   greenwitnessCli,
@@ -81,6 +82,24 @@ it('revises at most once with sanitized verifier evidence and prints/persists th
     'utf8',
   );
   expect(report).toContain('failure_unrelated');
+  const timestamped = z
+    .looseObject({ startedAt: z.iso.datetime(), finishedAt: z.iso.datetime() })
+    .refine(({ startedAt, finishedAt }) => startedAt <= finishedAt);
+  const reportRounds = z.object({
+    rounds: z.array(
+      z.object({
+        verification: z.object({
+          runs: z.object({
+            A: z.array(timestamped).length(3),
+            B: z.array(timestamped).length(3),
+            C: z.array(timestamped).length(3),
+          }),
+        }),
+      }),
+    ),
+  });
+  const saved = reportRounds.safeParse(JSON.parse(report));
+  expect(saved.success, saved.error?.message).toBe(true);
   expect(JSON.parse(report).rounds[1].verification.imageDigest).toBe(
     replayTarget.expectedImageDigest,
   );
@@ -106,9 +125,19 @@ it('revises at most once with sanitized verifier evidence and prints/persists th
       { agent: 'engineer', input_tokens: 410 },
       { agent: 'revision', input_tokens: 410 },
     ]);
-    expect(
-      db.prepare('SELECT condition FROM phase7_verifier_conditions').all(),
-    ).toHaveLength(6);
+    const stored = db
+      .prepare(
+        'SELECT iteration, condition, evidence FROM phase7_verifier_conditions ORDER BY iteration, condition',
+      )
+      .all();
+    expect(stored).toHaveLength(6);
+    for (const row of stored) {
+      const condition = z.enum(['A', 'B', 'C']).parse(row.condition);
+      const iteration = z.number().parse(row.iteration);
+      expect(JSON.parse(String(row.evidence))).toEqual(
+        saved.data?.rounds[iteration - 1]?.verification.runs[condition],
+      );
+    }
     expect(
       db.prepare('SELECT status FROM phase7_verdicts ORDER BY iteration').all(),
     ).toEqual([{ status: 'rejected' }, { status: 'accepted' }]);
@@ -148,8 +177,8 @@ it('re-verifies the latest saved patch as a separate linked record without calli
   expect(
     execute.mock.calls
       .filter(([tool, args]) => tool === 'docker' && args[0] === 'run')
-      .map(([, args]) => args.slice(-2)),
-  ).toEqual(Array(9).fill(['bash', 'scripts/test/tz.sh']));
+      .map(([, args]) => args.slice(-3)),
+  ).toEqual(Array(9).fill(['bash', '-x', 'scripts/test/tz.sh']));
   expect(
     execute.mock.calls.filter(
       ([tool, args]) => tool === 'git' && args.includes('fetch'),

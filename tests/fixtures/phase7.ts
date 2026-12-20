@@ -6,7 +6,8 @@ import { tzScript } from '../../src/agents/engineer-patch.js';
 import { mockReplay, mockResult, tirionResult } from './tirion-replay.js';
 
 const testFile = 'test/dst/getISOWeek/basic.ts';
-const patch = `diff --git a/${tzScript} b/${tzScript}\n--- a/${tzScript}\n+++ b/${tzScript}\n@@ -1 +1,2 @@\n old\n+new\ndiff --git a/${testFile} b/${testFile}\nnew file mode 100644\n--- /dev/null\n+++ b/${testFile}\n@@ -0,0 +1 @@\n+assert.strictEqual(getISOWeek(d), 1);\n`;
+const testCommand = `env TZ=UTC npx tsx ./${testFile}`;
+const patch = `diff --git a/${tzScript} b/${tzScript}\n--- a/${tzScript}\n+++ b/${tzScript}\n@@ -1 +1,2 @@\n old\n+${testCommand}\ndiff --git a/${testFile} b/${testFile}\nnew file mode 100644\n--- /dev/null\n+++ b/${testFile}\n@@ -0,0 +1 @@\n+assert.strictEqual(getISOWeek(d), 1);\n`;
 
 export function mockPhase7(
   rejections = 0,
@@ -45,7 +46,7 @@ export function mockPhase7(
       args.includes('apply') &&
       !args.includes('--check')
     )
-      writeFileSync(join(args[1]!, tzScript), 'old\nnew\n');
+      writeFileSync(join(args[1]!, tzScript), `old\n${testCommand}\n`);
     if (tool === 'docker' && verifying && args[0] === 'build') {
       verifierBuilds++;
       return ok();
@@ -54,7 +55,10 @@ export function mockPhase7(
       if (verifierBuilds % 4 === 2) {
         const iteration = Math.ceil(verifierBuilds / 4);
         return iteration > rejections
-          ? { exitCode: 1, output: 'AssertionError at getISOWeek/basic.ts' }
+          ? {
+              exitCode: 1,
+              output: `+ ${testCommand}\nAssertionError: failed\n    at assert (/replay/${testFile}:1:1)\n  actual: 16,\n  expected: 17,`,
+            }
           : {
               exitCode: 1,
               output: 'AssertionError: unrelated failure TOKEN=synthetic',
@@ -74,7 +78,7 @@ function expectPatch(path: string) {
 export function mockAgent(command: SandboxRunCommand, inputTokens = 410) {
   if (command.cwd === 'repo') {
     const stage = dirname(command.args![5]!);
-    writeFileSync(join(stage, 'repo', tzScript), 'old\nnew\n');
+    writeFileSync(join(stage, 'repo', tzScript), `old\n${testCommand}\n`);
   }
   return mockResult(command, {
     ...tirionResult,
