@@ -27,3 +27,4 @@ checkpoints/
 !/runs/sanitized/README.md
 !/runs/sanitized/*.log
 !/runs/sanitized/*.jsonl
+Icon?
