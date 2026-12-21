@@ -1,0 +1,34 @@
+diff --git a/scripts/test/tz.sh b/scripts/test/tz.sh
+index 52f2218..6b4cefd 100755
+--- a/scripts/test/tz.sh
++++ b/scripts/test/tz.sh
+@@ -28,4 +28,8 @@ env TZ=America/St_Johns npx tsx ./test/formatRFC3339/newfoundland.ts
+ env TZ=Australia/Eucla npx tsx ./test/formatRFC3339/australia.ts
+ env TZ=Pacific/Chatham npx tsx ./test/formatRFC3339/newzealand.ts
+ env TZ=Europe/Warsaw npx tsx ./test/formatRFC3339/poland.ts
+-echo "✅ formatRFC3339 tests passed"
+\ No newline at end of file
++echo "✅ formatRFC3339 tests passed"
++
++echo "Running getISOWeek DST tests"
++env TZ=Europe/Warsaw npx tsx ./test/dst/getISOWeek/basic.ts
++echo "✅ getISOWeek DST tests passed"
+diff --git a/test/dst/getISOWeek/basic.ts b/test/dst/getISOWeek/basic.ts
+new file mode 100644
+index 0000000..682b577
+--- /dev/null
++++ b/test/dst/getISOWeek/basic.ts
+@@ -0,0 +1,13 @@
++// ISO week numbers must not change when a DST transition shortens a week.
++
++import { getISOWeek } from "../../../src/getISOWeek/index.js";
++import assert from "assert";
++
++if (process.env.TZ !== "Europe/Warsaw")
++  throw new Error("The test must be run with TZ=Europe/Warsaw");
++
++assert.strictEqual(getISOWeek(new Date(2016, 4 /* May */, 1)), 17);
++assert.strictEqual(getISOWeek(new Date(2016, 4 /* May */, 2)), 18);
++assert.strictEqual(getISOWeek(new Date(2016, 4 /* May */, 31)), 22);
++assert.strictEqual(getISOWeek(new Date(2014, 6 /* Jul */, 14)), 29);
++assert.strictEqual(getISOWeek(new Date(-2014, 6 /* Jul */, 14)), 29);
