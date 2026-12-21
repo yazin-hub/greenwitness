@@ -1,0 +1,38 @@
+diff --git a/scripts/test/tz.sh b/scripts/test/tz.sh
+index 52f2218..b736c71 100755
+--- a/scripts/test/tz.sh
++++ b/scripts/test/tz.sh
+@@ -28,4 +28,10 @@ env TZ=America/St_Johns npx tsx ./test/formatRFC3339/newfoundland.ts
+ env TZ=Australia/Eucla npx tsx ./test/formatRFC3339/australia.ts
+ env TZ=Pacific/Chatham npx tsx ./test/formatRFC3339/newzealand.ts
+ env TZ=Europe/Warsaw npx tsx ./test/formatRFC3339/poland.ts
+-echo "✅ formatRFC3339 tests passed"
+\ No newline at end of file
++echo "✅ formatRFC3339 tests passed"
++
++echo "Running getISOWeek time zone tests"
++env TZ=America/New_York npx tsx ./test/dst/getISOWeek/basic.ts
++env TZ=Australia/Lord_Howe npx tsx ./test/dst/getISOWeek/basic.ts
++env TZ=Asia/Kolkata npx tsx ./test/dst/getISOWeek/basic.ts
++echo "✅ getISOWeek time zone tests passed"
+diff --git a/test/dst/getISOWeek/basic.ts b/test/dst/getISOWeek/basic.ts
+new file mode 100644
+index 0000000..c4279c1
+--- /dev/null
++++ b/test/dst/getISOWeek/basic.ts
+@@ -0,0 +1,15 @@
++// Regression test for ISO week numbers after a seasonal clock change.
++
++import { getISOWeek } from "../../../src/getISOWeek/index.js";
++import assert from "assert";
++
++const zones = ["America/New_York", "Australia/Lord_Howe", "Asia/Kolkata"];
++const tz = process.env.TZ;
++assert(tz && zones.includes(tz), `Run with TZ set to one of: ${zones.join(", ")}`);
++
++// By May, New York has sprung forward and Lord Howe has rolled back by
++// half an hour. Kolkata has a fractional offset but no seasonal change.
++assert.strictEqual(getISOWeek(new Date(2016, 4, 1)), 17, `${tz}: May 1, 2016`);
++assert.strictEqual(getISOWeek(new Date(2016, 4, 2)), 18, `${tz}: May 2, 2016`);
++assert.strictEqual(getISOWeek(new Date(2016, 4, 31)), 22, `${tz}: May 31, 2016`);
++assert.strictEqual(getISOWeek(new Date(2014, 6, 14)), 29, `${tz}: July 14, 2014`);
