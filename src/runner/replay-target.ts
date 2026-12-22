@@ -158,7 +158,7 @@ export function redactReplayText(output: string, paths: readonly string[]) {
       '[redacted key]',
     )
     .replaceAll(
-      /\b(?:authorization|bearer|basic)\s*[:=]?\s+(?:(?:bearer|basic)\s+)?[^\s]+/giu,
+      /\b(?:authorization|bearer|basic)(?:\s*[:=])?\s+(?:(?:bearer|basic)\s+)?[^\s]+/giu,
       '[redacted authorization]',
     )
     .replaceAll(

@@ -19,6 +19,7 @@ import {
 } from '../src/runner/replay-engine.js';
 import {
   classify,
+  redactReplayText,
   replayTarget,
   sanitizeOutput,
   summarize,
@@ -443,6 +444,22 @@ it('redacts credentials and known home paths before returning only the bounded t
     '[redacted]',
     'x'.repeat(500),
   ]);
+});
+
+it.each([
+  ['Authorization: Bearer value tail', '[redacted authorization] tail'],
+  ['AUTHORIZATION \t=\tBasic value', '[redacted authorization]'],
+  ['authorization \nvalue', '[redacted authorization]'],
+  [
+    'bearer value basic value',
+    '[redacted authorization] [redacted authorization]',
+  ],
+  ['authorization basic', '[redacted authorization]'],
+  ['authorization:value', 'authorization:value'],
+  ['preauthorization: value', 'preauthorization: value'],
+  [`authorization${' '.repeat(10_000)}`, `authorization${' '.repeat(10_000)}`],
+])('preserves authorization redaction for case %#', (input, output) => {
+  expect(redactReplayText(input, [])).toBe(output);
 });
 
 it('validates CLI arguments and writes only sanitized evidence to SQLite and JSON with mocked execution', async () => {

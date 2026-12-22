@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { openStateLock, stateRoot } from '../runner/baseline-state.js';
@@ -17,6 +17,26 @@ import { startWorker, supervise } from './supervisor.js';
 const usage =
   'Usage: npm run night -- --config <file> | --resume <night-id> | --status <night-id>';
 const idPattern = /^[0-9a-f]{32}$/u;
+
+function resolveConfigFile(root: string, input: string) {
+  try {
+    const configDir = realpathSync(resolve(root, 'config'));
+    const path = realpathSync(resolve(root, input));
+    if (
+      path.startsWith(configDir + sep) &&
+      extname(path) === '.json' &&
+      statSync(path).isFile()
+    )
+      return path;
+  } catch {
+    // Missing or inaccessible paths are rejected as invalid config arguments.
+  }
+}
+
+function rejectArgument(message: string) {
+  process.stderr.write(`${message}\n`);
+  return 2;
+}
 
 export async function nightCli(args: string[], root = process.cwd()) {
   const { values } = parseArgs({
@@ -34,11 +54,20 @@ export async function nightCli(args: string[], root = process.cwd()) {
   if (Object.keys(values).length !== 1 || (worker && !process.send))
     throw new Error(usage);
   const id = resume ?? status ?? worker ?? randomUUID().replaceAll('-', '');
-  if (!idPattern.test(id)) throw new Error('Invalid night ID.');
+  if (!idPattern.test(id))
+    return rejectArgument(
+      'Invalid night ID: expected 32 lowercase hexadecimal characters.',
+    );
+  const configFile =
+    config === undefined ? undefined : resolveConfigFile(root, config);
+  if (config !== undefined && configFile === undefined)
+    return rejectArgument(
+      'Invalid --config: expected a regular .json file inside the repository config/ directory.',
+    );
   const settings =
-    config === undefined
+    configFile === undefined
       ? undefined
-      : configSchema.parse(parseJson(readFileSync(config, 'utf8')));
+      : configSchema.parse(parseJson(readFileSync(configFile, 'utf8')));
   const local = stateRoot(join(root, '.local'), settings !== undefined);
   const store = new NightStore(join(local, 'experiments.sqlite'));
   try {

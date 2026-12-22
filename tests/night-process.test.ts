@@ -1,6 +1,15 @@
 import { fork, spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -24,8 +33,12 @@ it('launches and reports a night through the public CLI with a mocked worker', a
   const write = vi
     .spyOn(process.stdout, 'write')
     .mockImplementation(() => true);
-  const config = join(root, 'config.json');
-  writeFileSync(config, '{}');
+  const config = 'config/night.json';
+  mkdirSync(join(root, 'config'));
+  copyFileSync(
+    new URL('../config/night.json', import.meta.url),
+    join(root, config),
+  );
   vi.stubEnv('HOME', root);
   let id = '';
   vi.mocked(fork).mockImplementation((_script, args) => {
@@ -61,6 +74,74 @@ it('launches and reports a night through the public CLI with a mocked worker', a
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it('rejects config paths outside config/ and non-JSON or non-regular entries before creating state', async () => {
+  const temp = mkdtempSync(
+    join(realpathSync(tmpdir()), 'greenwitness-night-cli-'),
+  );
+  const root = join(temp, 'repo');
+  const configDir = join(root, 'config');
+  const error = vi
+    .spyOn(process.stderr, 'write')
+    .mockImplementation(() => true);
+  try {
+    mkdirSync(configDir, { recursive: true });
+    mkdirSync(join(root, 'config-other'));
+    const outside = join(root, 'config-other', 'x.json');
+    writeFileSync(outside, '{}');
+    writeFileSync(join(temp, 'x.json'), '{}');
+    symlinkSync(outside, join(configDir, 'escaped.json'));
+    writeFileSync(join(configDir, 'config.txt'), '{}');
+    mkdirSync(join(configDir, 'directory.json'));
+    const rejected = [
+      '../x.json',
+      '/etc/passwd',
+      outside,
+      'config/escaped.json',
+      'config/config.txt',
+      'config/directory.json',
+      'config/missing.json',
+    ];
+    for (const path of rejected)
+      expect(await nightCli(['--config', path], root), path).toBe(2);
+    expect(error).toHaveBeenCalledTimes(rejected.length);
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'regular .json file inside the repository config/ directory',
+      ),
+    );
+    expect(existsSync(join(root, '.local'))).toBe(false);
+  } finally {
+    error.mockRestore();
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+it.each(['--status', '--resume'])(
+  'rejects invalid IDs for %s before opening state',
+  async (option) => {
+    const error = vi
+      .spyOn(process.stderr, 'write')
+      .mockImplementation(() => true);
+    try {
+      const rejected = [
+        '../wrong',
+        'a'.repeat(31),
+        'a'.repeat(33),
+        'A'.repeat(32),
+        'z'.repeat(32),
+        `${'a'.repeat(32)}\n`,
+      ];
+      for (const id of rejected) expect(await nightCli([option, id])).toBe(2);
+      expect(error).toHaveBeenCalledTimes(rejected.length);
+      expect(error).toHaveBeenCalledWith(
+        expect.stringContaining('Invalid night ID'),
+      );
+    } finally {
+      error.mockRestore();
+    }
+  },
+);
 
 it('forwards an intentional stop to the worker and does not restart it here', async () => {
   const child = Object.assign(new EventEmitter(), { kill: vi.fn() });

@@ -31,6 +31,20 @@ it('plans each zone once for the specified pinned pair and stage', () => {
   ]);
 });
 
+it('orders pair jobs by code unit before applying the zone limit', () => {
+  const pair = {
+    version: 'v3.3.1',
+    sha: 'sha',
+    node: 'node:22',
+    nodeImage: 'pin',
+  };
+  expect(
+    pairJobs(pair, 'B', ['a2', 'A2', 'a10', 'A10', 'A2'], 3).map(
+      ({ environment }) => environment.tz,
+    ),
+  ).toEqual(['A10', 'A2', 'a10']);
+});
+
 const observation = (
   version: string,
   nodeImage: string,

@@ -35,6 +35,8 @@ export const zoneSchema = z
   .max(100)
   .regex(/^[A-Za-z_+-]+(?:\/[A-Za-z0-9_+-]+)*$/u);
 export const versions = ['buggy', 'fixed'] as const;
+export const byCodeUnit = (a: string, b: string) =>
+  a < b ? -1 : a > b ? 1 : 0;
 
 export function matrix(
   stage: Stage,
@@ -45,7 +47,7 @@ export function matrix(
 ): JobSpec[] {
   const priority = new Set(failed);
   const sorted = [...new Set(zones)]
-    .sort()
+    .sort(byCodeUnit)
     .sort((a, b) => Number(priority.has(b)) - Number(priority.has(a)));
   return sorted.slice(0, limit).flatMap((tz) =>
     images.flatMap((nodeImage) =>
@@ -116,7 +118,7 @@ function assertionDetails(
       ? `${file}:${entry.location.line}:${entry.location.column}`
       : undefined);
   const diff =
-    /^- Expected\s*\n\+ Received\s*\n+(?:- (.+))\n(?:\+ (.+))/mu.exec(raw);
+    /^- Expected\s*(?<=\n)\+ Received\s*(?<=\n)- (.+)\n\+ (.+)/mu.exec(raw);
   const expression =
     /\bexpected (.+?) to (?:deeply )?(?:equal|be) (.+?)(?: \/\/ .*)?$/imu.exec(
       raw,
@@ -277,8 +279,8 @@ export function analyze(observations: Iterable<Observation>) {
     if (incomplete) incompleteEnvironments.push(environment);
     if (incomplete && !failures.size) continue;
     const signature: Signature = [...failures.keys()]
-      .sort()
-      .map((file) => [file, [...failures.get(file)!].sort()]);
+      .sort(byCodeUnit)
+      .map((file) => [file, [...failures.get(file)!].sort(byCodeUnit)]);
     const key = JSON.stringify(signature);
     const group = signatures.get(key) ?? { signature, environments: [] };
     group.environments.push(environment);

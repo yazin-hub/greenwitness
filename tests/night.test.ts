@@ -1460,7 +1460,4 @@ it('reports CLI status without calling Docker or Tirion and rejects mixed option
   await expect(
     nightCli(['--status', id, '--resume', id], root),
   ).rejects.toThrow('Usage:');
-  await expect(nightCli(['--status', '../wrong'], root)).rejects.toThrow(
-    'Invalid night ID',
-  );
 });

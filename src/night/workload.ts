@@ -1,4 +1,10 @@
-import type { FileResult, JobSpec, Observation, Stage } from './logic.js';
+import {
+  byCodeUnit,
+  type FileResult,
+  type JobSpec,
+  type Observation,
+  type Stage,
+} from './logic.js';
 
 export const latestVersion = 'v4.4.0';
 
@@ -32,7 +38,7 @@ export function pairJobs(
   limit?: number,
 ): JobSpec[] {
   return [...new Set(zones)]
-    .sort()
+    .sort(byCodeUnit)
     .slice(0, limit)
     .map((tz) => ({
       stage,

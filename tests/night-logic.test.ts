@@ -54,6 +54,34 @@ it('queues deterministic historical and extra image workloads, prioritizing Stag
   ]);
 });
 
+it('preserves code-unit order within each matrix priority group and in failure signatures', () => {
+  const mixed = ['a2', 'A2', 'a10', 'A10'];
+  const jobs = matrix('B', mixed, ['base'], ['a2', 'A2']);
+  expect(
+    jobs
+      .filter(({ version }) => version === 'buggy')
+      .map(({ environment }) => environment.tz),
+  ).toEqual(['A2', 'a2', 'A10', 'a10']);
+  const signatures = analyze([
+    {
+      ...jobs[0]!,
+      outcome: {
+        status: 'fail',
+        diagnostics: [],
+        files: mixed.map((file) => ({
+          file,
+          status: 'fail',
+          assertions: mixed.map((location) => ({ name: 'failure', location })),
+        })),
+      },
+    },
+  ]).signatures;
+  const ordered = ['A10', 'A2', 'a10', 'a2'];
+  expect(signatures[0]?.signature).toEqual(
+    ordered.map((file) => [file, ordered]),
+  );
+});
+
 it('keeps per-file pass and structured, redacted failure evidence', () => {
   expect(parseReport(report('passed'), 0, [], file)).toMatchObject({
     status: 'pass',
@@ -78,6 +106,33 @@ it('keeps per-file pass and structured, redacted failure evidence', () => {
     ],
   });
   expect(JSON.stringify(failure)).not.toMatch(/secret-value|\/home\/node/u);
+});
+
+it.each([
+  ['- Expected\n+ Received\n- old\n+ new', 'old', 'new'],
+  [
+    'prefix\n- Expected \t\r\n \n+ Received\t \r\n\n- old\n+ new\nsuffix',
+    'old',
+    'new',
+  ],
+  ['- Expected + Received\n- old\n+ new', undefined, undefined],
+  ['- Expected\n+ Received - old\n+ new', undefined, undefined],
+  ['- Expected\n+ Received\n  - old\n+ new', undefined, undefined],
+  [
+    `- Expected${' '.repeat(7_000)}+ Received\n- old\n+ new`,
+    undefined,
+    undefined,
+  ],
+])('retains Vitest diff matching for case %#', (message, expected, actual) => {
+  const entry = testFile('failed');
+  entry.assertionResults[0]!.failureMessages = [message];
+  const result = parseReport(
+    JSON.stringify({ success: false, testResults: [entry] }),
+    1,
+  );
+  const assertion = result.files[0]?.assertions[0];
+  expect(assertion).toBeDefined();
+  expect([assertion?.expected, assertion?.actual]).toEqual([expected, actual]);
 });
 
 it('attributes historical Vitest file-collection errors without pretending they are assertions', () => {
