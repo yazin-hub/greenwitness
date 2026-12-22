@@ -11,6 +11,7 @@ import {
   realpathSync,
   rmSync,
   statfsSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -299,7 +300,7 @@ async function checkOutputMount(run: Command, scratch: string, image: string) {
   const output = mkdtempSync(join(scratch, 'canary-'));
   const name = `gw-night-${output.slice(-6)}-canary`;
   try {
-    chmodSync(output, 0o777);
+    requireOutputDirectory(output);
     const result = await run(
       'docker',
       [
@@ -317,17 +318,13 @@ async function checkOutputMount(run: Command, scratch: string, image: string) {
       readRaw(output) !== canaryText
     )
       throw new Error('Canary output unavailable.');
-  } catch {
+  } catch (error) {
+    if (error instanceof PreflightError) throw error;
     throw new PreflightError(
       'Docker output mount canary failed: uid 1000:1000 could not write a file visible on the host. Check that night scratch is shared with Docker and /out is writable.',
     );
   } finally {
-    chmodSync(output, 0o700);
-    try {
-      await run('docker', ['container', 'rm', '-f', name], 15_000);
-    } finally {
-      rmSync(output, { recursive: true, force: true });
-    }
+    await cleanupRunOutput(run, name, output);
   }
 }
 
@@ -556,8 +553,18 @@ async function testCanary(
       result_path: null,
       outcome: null,
     };
-    await cleanupContainer(run, id, job, scratch);
-    const result = await executeJob(run, id, job, image, config, scratch);
+    const name = containerName(id, job);
+    await removeContainer(run, name);
+    const output = mkdtempSync(join(scratch, 'vitest-canary-'));
+    const result = await runTestWithOutput(
+      run,
+      name,
+      job,
+      image,
+      config,
+      scratch,
+      output,
+    );
     if (
       !result.files.some(
         (file) => file.status === 'pass' || file.assertions.length,
@@ -587,19 +594,42 @@ export async function cleanupContainer(
   job: NightJob,
   scratch: string,
 ) {
-  await run(
-    'docker',
-    ['container', 'rm', '-f', containerName(id, job)],
-    15_000,
-  );
+  await removeContainer(run, containerName(id, job));
   const output = rawDirectory(scratch, job);
+  setOutputMode(output, 0o700);
+  rmSync(output, { recursive: true, force: true });
+}
+
+function removeContainer(run: Command, name: string) {
+  return run('docker', ['container', 'rm', '-f', name], 15_000);
+}
+
+function setOutputMode(output: string, mode: number) {
   try {
-    chmodSync(output, 0o700);
+    chmodSync(output, mode);
+    return true;
   } catch (error) {
     if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT'))
       throw error;
+    return false;
   }
-  rmSync(output, { recursive: true, force: true });
+}
+
+function requireOutputDirectory(output: string) {
+  if (
+    !setOutputMode(output, 0o777) ||
+    !statSync(output, { throwIfNoEntry: false })?.isDirectory()
+  )
+    throw new PreflightError('Docker output directory missing before run.');
+}
+
+async function cleanupRunOutput(run: Command, name: string, output: string) {
+  try {
+    setOutputMode(output, 0o700);
+    await removeContainer(run, name);
+  } finally {
+    rmSync(output, { recursive: true, force: true });
+  }
 }
 
 function mountedArgs(name: string, output: string, tz?: string) {
@@ -624,14 +654,34 @@ export async function executeJob(
 ): Promise<Outcome> {
   if (!image) return inconclusive('Prepared image unavailable.');
   const output = rawDirectory(scratch, job);
+  mkdirSync(output, { mode: 0o700 });
+  return runTestWithOutput(
+    run,
+    containerName(id, job),
+    job,
+    image,
+    config,
+    scratch,
+    output,
+  );
+}
+
+async function runTestWithOutput(
+  run: Command,
+  name: string,
+  job: NightJob,
+  image: PreparedImage,
+  config: NightConfig,
+  scratch: string,
+  output: string,
+): Promise<Outcome> {
   const policy = config[job.kind];
   const target = job.kind === 'targeted' ? replayTarget.testFile : undefined;
-  const args = mountedArgs(containerName(id, job), output, job.environment.tz);
+  const args = mountedArgs(name, output, job.environment.tz);
   args[args.indexOf('--memory') + 1] = `${policy.memoryMb}m`;
   args[args.indexOf('--memory-swap') + 1] = `${policy.memoryMb}m`;
-  mkdirSync(output, { mode: 0o700 });
   try {
-    chmodSync(output, 0o777); // Set explicitly: mkdir's mode is subject to umask.
+    requireOutputDirectory(output);
     const result = await run(
       'docker',
       [
@@ -665,8 +715,7 @@ export async function executeJob(
     }
     return outcome;
   } finally {
-    chmodSync(output, 0o700);
-    await cleanupContainer(run, id, job, scratch);
+    await cleanupRunOutput(run, name, output);
   }
 }
 

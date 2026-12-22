@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { progress } from '../src/night/artifacts.js';
@@ -44,6 +44,11 @@ import { replayTarget } from '../src/runner/replay-target.js';
 import { nightMigration } from '../src/storage/night-migration.js';
 import { NightStore } from '../src/storage/night-store.js';
 import { mockResult } from './fixtures/tirion-replay.js';
+
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return { ...fs, chmodSync: vi.fn(fs.chmodSync) };
+});
 
 const id = '1'.repeat(32);
 const zones = ['Asia/Tokyo', 'Africa/Abidjan'];
@@ -738,6 +743,103 @@ it.each([0, 1])(
   },
 );
 
+it('mounts a fresh output directory for both Vitest canary stages across three pairs', async () => {
+  const settings = configSchema.parse({
+    ...config,
+    versions: [
+      ...config.versions,
+      { ...replayTarget.versions.fixed, tag: 'v3.3.2' },
+    ],
+  });
+  store.create(id, settings);
+  const baseline = fakeCommands();
+  const mounts: string[] = [];
+  const stages: boolean[] = [];
+  const run = vi.fn<Command>((tool, args, timeout) => {
+    if (args[0] === 'run' && args.includes('TZ=Etc/UTC')) {
+      const output = outputMount(args);
+      expect(dirname(output)).toBe(paths.scratch);
+      expect(statSync(output).mode & 0o777).toBe(0o777);
+      expect(mounts).not.toContain(output);
+      expect(mounts.some((path) => existsSync(path))).toBe(false);
+      mounts.push(output);
+      stages.push(args.includes(replayTarget.testFile));
+    }
+    const last = mounts.at(-1);
+    if (args[0] === 'container' && last && existsSync(last))
+      expect(statSync(last).mode & 0o777).toBe(0o700);
+    return baseline(tool, args, timeout);
+  });
+  await runNight(
+    store,
+    id,
+    paths,
+    run,
+    vi.fn<Planner>().mockResolvedValue({ tokens: 0 }),
+  );
+  expect(store.pairs(id)?.map(({ status }) => status)).toEqual([
+    'supported',
+    'supported',
+    'supported',
+  ]);
+  expect(stages).toEqual([true, false, true, false, true, false]);
+  expect(mounts.some((path) => existsSync(path))).toBe(false);
+});
+
+it.each(['canary-', 'vitest-canary-'])(
+  'reports a missing %s output directory before launching Docker',
+  async (prefix) => {
+    const fs = await vi.importActual<typeof import('node:fs')>('node:fs');
+    const run = fakeCommands();
+    const outputs: string[] = [];
+    await vi.mocked(chmodSync).withImplementation(
+      (path, mode) => {
+        fs.chmodSync(path, mode);
+        if (
+          mode === 0o777 &&
+          typeof path === 'string' &&
+          basename(path).startsWith(prefix)
+        ) {
+          outputs.push(path);
+          rmSync(path, { recursive: true });
+        }
+      },
+      async () => {
+        const check = preflight(
+          run,
+          config,
+          paths.directory,
+          paths.mirror,
+          paths.scratch,
+        );
+        const canary =
+          prefix === 'canary-'
+            ? check
+            : check.then(({ mirror, pairs }) =>
+                preparePair(
+                  run,
+                  pairs[0]!,
+                  mirror,
+                  paths.scratch,
+                  id,
+                  0,
+                  config,
+                ),
+              );
+        await expect(canary).rejects.toThrow(
+          /^Docker output directory missing before run\.$/u,
+        );
+      },
+    );
+    expect(outputs).toHaveLength(1);
+    expect(
+      run.mock.calls.some(([, args]) =>
+        args.some((arg) => arg.includes(`source=${outputs[0]},`)),
+      ),
+    ).toBe(false);
+  },
+);
+
 it.each([undefined, '{malformed'])(
   'records a sanitized 40-line tail and exit code for report %s',
   async (report) => {
@@ -999,7 +1101,7 @@ it('upgrades an existing SQLite night without losing child jobs or events', () =
   }
 });
 
-it('runs the eight-pair dry matrix with verified Node digests, fetches missing tags, and isolates pair failures', async () => {
+it('runs the twelve-pair dry matrix with verified Node digests, fetches missing tags, and isolates pair failures', async () => {
   const readConfig = (file: string) =>
     configSchema.parse(
       JSON.parse(
@@ -1011,16 +1113,18 @@ it('runs the eight-pair dry matrix with verified Node digests, fetches missing t
   const settings = { ...dry, minFreeGb: 0.25 };
   const specs = requestedPairs(settings);
   expect(specs).toEqual(requestedPairs(night));
-  expect(specs.map(({ version }) => version)).toEqual([
-    'v3.3.0',
-    'v3.3.1',
-    'v4.4.0',
-    'v4.4.0',
-    'v4.4.0',
-    'v3.0.0',
-    'v3.6.0',
-    'v4.0.0',
-  ]);
+  const nodes = [
+    `node:20.11.0-bookworm-slim@${replayTarget.expectedImageDigest}`,
+    'node:18.19.0-bookworm-slim',
+    'node:22-bookworm-slim',
+  ];
+  const versions = ['v3.3.0', 'v3.3.1', 'v3.6.0', 'v3.0.0'];
+  expect(specs).toHaveLength(12);
+  expect(specs.map(({ version, node }) => [version, node])).toEqual(
+    expect.arrayContaining(
+      versions.flatMap((version) => nodes.map((node) => [version, node])),
+    ),
+  );
   expect(night).toMatchObject({
     suite: { memoryMb: 1536 },
     minFreeGb: 3,
@@ -1038,26 +1142,35 @@ it('runs the eight-pair dry matrix with verified Node digests, fetches missing t
       node.split('@')[1] ?? `sha256:${String(index + 3).repeat(64)}`,
     ]),
   );
+  const imageId = (index: number) =>
+    `sha256:${String(index + 1).padStart(64, '0')}`;
+  const imageFor = (version: string, node: string) =>
+    imageId(
+      specs.findIndex((pair) => pair.version === version && pair.node === node),
+    );
+  const flakyImage = imageFor('v3.3.1', nodes[0]!);
+  const noReporterImage = imageFor('v3.6.0', nodes[1]!);
+  const fallbackImage = imageFor('v3.6.0', nodes[2]!);
   const built = new Map<string, string>();
   let fetched = false;
-  let latestSuiteAttempts = 0;
+  let flakySuiteAttempts = 0;
   const run = vi.fn<Command>(async (tool, args) => {
     if (tool === 'git') {
       if (args[2] === 'fetch') {
         fetched = true;
-        expect(args).toContain('refs/tags/v4.4.0:refs/tags/v4.4.0');
+        expect(args).toContain('refs/tags/v3.6.0:refs/tags/v3.6.0');
       }
       if (args[2] === 'rev-parse') {
         const spec = specs.find(
           ({ version }) => args[4] === `refs/tags/${version}^{commit}`,
         )!;
-        return spec.version === 'v4.4.0' && !fetched
+        return spec.version === 'v3.6.0' && !fetched
           ? { exitCode: 1, stdout: '' }
           : ok(spec.sha);
       }
       if (args[2] === 'ls-tree')
         return ok(
-          `${args[4] === specs[2]?.sha ? 'pnpm-lock.yaml' : 'package-lock.json'}\nvitest.ci.config.ts`,
+          `${specs.some(({ version, sha }) => version === 'v3.6.0' && sha === args[4]) ? 'pnpm-lock.yaml' : 'package-lock.json'}\nvitest.ci.config.ts`,
         );
       if (args[2] === 'archive')
         expect(specs.some(({ sha }) => sha === args.at(-1))).toBe(true);
@@ -1084,13 +1197,13 @@ it('runs the eight-pair dry matrix with verified Node digests, fetches missing t
       const recipe = readFileSync(join(args.at(-1)!, 'Dockerfile'), 'utf8');
       const version = specs[index]?.version;
       expect(recipe).toContain(
-        version === 'v4.4.0'
+        version === 'v3.6.0'
           ? 'corepack pnpm install --frozen-lockfile'
           : 'npm ci',
       );
       if (version === 'v3.0.0')
         return { exitCode: 1, stdout: 'locked dependency unsupported' };
-      built.set(name, `sha256:${String(index + 1).repeat(64)} ${input}`);
+      built.set(name, `${imageId(index)} ${input}`);
     }
     if (args[0] === 'run') {
       expect(args[args.indexOf('--network') + 1]).toBe('none');
@@ -1104,16 +1217,15 @@ it('runs the eight-pair dry matrix with verified Node digests, fetches missing t
       else {
         expect(args).toContain('--maxWorkers=2');
         if (
-          args.includes(`sha256:${'7'.repeat(64)}`) ||
-          (args.includes(`sha256:${'8'.repeat(64)}`) &&
-            !args.includes('--config'))
+          args.includes(noReporterImage) ||
+          (args.includes(fallbackImage) && !args.includes('--config'))
         )
           return { exitCode: 1, stdout: 'cannot run config' };
         const failed =
-          args.includes(`sha256:${'3'.repeat(64)}`) &&
+          args.includes(flakyImage) &&
           args.includes('TZ=Asia/Tokyo') &&
           !args.includes(replayTarget.testFile) &&
-          ++latestSuiteAttempts !== 2;
+          ++flakySuiteAttempts !== 2;
         writeFileSync(
           join(outputMount(args), 'report.json'),
           JSON.stringify({
@@ -1139,35 +1251,37 @@ it('runs the eight-pair dry matrix with verified Node digests, fetches missing t
   const commands = run.mock.calls.map(([, args]) => args);
   expect(commands.filter((args) => args[2] === 'fetch')).toHaveLength(1);
   expect(commands.filter((args) => args[0] === 'pull')).toHaveLength(2);
-  expect(commands.filter((args) => args[0] === 'build')).toHaveLength(8);
+  expect(commands.filter((args) => args[0] === 'build')).toHaveLength(12);
   const jobs = commands.filter(isJobRun);
-  expect(jobs).toHaveLength(26);
+  expect(jobs).toHaveLength(34);
   const order = jobs.map((args) => args.find((arg) => /^sha256:/u.test(arg)));
-  expect([...new Set(order)]).toEqual(
-    [1, 2, 3, 4, 5, 8].map((index) => `sha256:${String(index).repeat(64)}`),
-  );
+  const supportedImages = specs
+    .map(({ version }, index) => ({ version, image: imageId(index) }))
+    .filter(
+      ({ version, image }) => version !== 'v3.0.0' && image !== noReporterImage,
+    )
+    .map(({ image }) => image);
+  expect([...new Set(order)]).toEqual(supportedImages);
   for (const image of new Set(order)) {
     const group = jobs.filter((args) => args.includes(image!));
     expect(group.map((args) => args.includes(replayTarget.testFile))).toEqual([
       true,
       true,
-      ...Array<boolean>(image === `sha256:${'3'.repeat(64)}` ? 4 : 2).fill(
-        false,
-      ),
+      ...Array<boolean>(image === flakyImage ? 4 : 2).fill(false),
     ]);
   }
   const findings = JSON.parse(
     readFileSync(join(paths.directory, 'findings.json'), 'utf8'),
   ) as { coverage: unknown[] };
-  expect(findings.coverage).toHaveLength(8);
+  expect(findings.coverage).toHaveLength(12);
   expect(findings).toMatchObject({
-    latest: { unverifiedCandidates: 1 },
+    latest: { unverifiedCandidates: 0 },
     findings: [
       {
         file: replayTarget.testFile,
         zone: 'Asia/Tokyo',
-        classifications: ['still_failing_latest', 'brittle_or_drift', 'flaky'],
-        failures: [{ version: 'v4.4.0', stage: 'B', confirmation: 'flaky' }],
+        classifications: ['candidate_regression', 'brittle_or_drift', 'flaky'],
+        failures: [{ version: 'v3.3.1', stage: 'B', confirmation: 'flaky' }],
       },
     ],
   });
@@ -1184,20 +1298,22 @@ it('runs the eight-pair dry matrix with verified Node digests, fetches missing t
   expect(findings.coverage).toContainEqual(
     expect.objectContaining({
       version: 'v3.6.0',
+      node: nodes[1],
       status: 'unsupported',
       reason: expect.stringContaining('Vitest JSON canary failed'),
     }),
   );
   expect(findings.coverage).toContainEqual(
     expect.objectContaining({
-      version: 'v4.0.0',
+      version: 'v3.6.0',
+      node: nodes[2],
       status: 'supported',
       command: expect.arrayContaining(['--config', 'vitest.ci.config.ts']),
     }),
   );
   expect(findings.coverage).toContainEqual(
     expect.objectContaining({
-      version: 'v4.4.0',
+      version: 'v3.6.0',
       node: 'node:22-bookworm-slim',
       nodeImage: `node:22-bookworm-slim@sha256:${'5'.repeat(64)}`,
       status: 'supported',
