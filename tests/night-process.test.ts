@@ -67,6 +67,8 @@ it('launches and reports a night through the public CLI with a mocked worker', a
     expect(write).toHaveBeenCalledWith(`Night ID: ${id}\n`);
     expect(await nightCli(['--resume', id], root)).toBe(0);
     expect(fork).toHaveBeenCalledOnce();
+    expect(await nightCli(['--config', 'night.json'], root)).toBe(0);
+    expect(fork).toHaveBeenCalledTimes(2);
     expect(spawn).not.toHaveBeenCalled();
   } finally {
     write.mockRestore();
@@ -90,14 +92,22 @@ it('rejects config paths outside config/ and non-JSON or non-regular entries bef
     const outside = join(root, 'config-other', 'x.json');
     writeFileSync(outside, '{}');
     writeFileSync(join(temp, 'x.json'), '{}');
+    writeFileSync(join(root, 'package.json'), '{}');
+    writeFileSync(join(configDir, 'x.json'), '{}');
+    writeFileSync(join(configDir, 'package.json'), '{}');
+    writeFileSync(join(configDir, 'Uppercase.json'), '{}');
     symlinkSync(outside, join(configDir, 'escaped.json'));
+    symlinkSync('x.json', join(configDir, 'alias.json'));
     writeFileSync(join(configDir, 'config.txt'), '{}');
     mkdirSync(join(configDir, 'directory.json'));
     const rejected = [
       '../x.json',
+      'config/../package.json',
       '/etc/passwd',
       outside,
       'config/escaped.json',
+      'config/alias.json',
+      'config/Uppercase.json',
       'config/config.txt',
       'config/directory.json',
       'config/missing.json',

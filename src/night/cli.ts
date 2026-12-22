@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { extname, join, resolve, sep } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { openStateLock, stateRoot } from '../runner/baseline-state.js';
@@ -19,17 +19,22 @@ const usage =
 const idPattern = /^[0-9a-f]{32}$/u;
 
 function resolveConfigFile(root: string, input: string) {
+  const name = basename(input);
+  if (
+    !/^[a-z0-9][a-z0-9-]*\.json$/u.test(name) ||
+    (input !== name && input !== `config/${name}`)
+  )
+    return undefined;
   try {
     const configDir = realpathSync(resolve(root, 'config'));
-    const path = realpathSync(resolve(root, input));
-    if (
-      path.startsWith(configDir + sep) &&
-      extname(path) === '.json' &&
-      statSync(path).isFile()
-    )
-      return path;
+    const entries = readdirSync(configDir, { withFileTypes: true });
+    const entry = entries.find(
+      (entry) => entry.name === name && entry.isFile(),
+    );
+    return entry ? join(configDir, entry.name) : undefined;
   } catch {
     // Missing or inaccessible paths are rejected as invalid config arguments.
+    return undefined;
   }
 }
 
