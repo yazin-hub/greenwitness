@@ -2,10 +2,31 @@ import { DatabaseSync } from 'node:sqlite';
 import { configHash, type NightConfig } from '../night/config.js';
 import type { Environment, JobSpec, Outcome, Stage } from '../night/logic.js';
 import { replayTarget } from '../runner/replay-target.js';
-import { nightMigration, nightStatusMigration } from './night-migration.js';
+import type { PairEvidence } from '../night/workload.js';
+import {
+  nightJobMigration,
+  nightMigration,
+  nightStatusMigration,
+} from './night-migration.js';
+
+export type QueueScope = { stage: Stage; version: string; nodeImage: string };
+const scopeClause = `AND (? IS NULL OR (stage=? AND version=? AND json_extract(environment,'$.nodeImage')=?))`;
+const scopeArgs = (scope?: QueueScope) => [
+  scope?.stage ?? null,
+  scope?.stage ?? null,
+  scope?.version ?? null,
+  scope?.nodeImage ?? null,
+];
+export const estimatedPlannerTokens = 100_000;
 
 export type JobStatus =
-  'queued' | 'running' | 'done' | 'failed' | 'quarantined' | 'interrupted';
+  | 'queued'
+  | 'running'
+  | 'done'
+  | 'failed'
+  | 'quarantined'
+  | 'interrupted'
+  | 'not_run';
 type NightStatus =
   'running' | 'completed' | 'aborted' | 'systemic_failure' | 'disk_low';
 export type SystemicPause = {
@@ -38,7 +59,6 @@ type NightRow = {
   tokens: number;
   unknown: number;
   planner_at: number | null;
-  planner_jobs: number;
   budget_stop: string | null;
 };
 const asJob = (row: JobRow): NightJob => ({
@@ -60,6 +80,11 @@ export class NightStore {
         .get();
       if (schema && !String(schema.sql).includes("'systemic_failure'"))
         this.db.exec(nightStatusMigration);
+      const jobs = this.db
+        .prepare("SELECT sql FROM sqlite_schema WHERE name='night_jobs'")
+        .get();
+      if (jobs && !String(jobs.sql).includes("'not_run'"))
+        this.db.exec(nightJobMigration);
       this.db.exec(nightMigration);
     });
     this.db.exec('PRAGMA foreign_keys = ON;');
@@ -124,7 +149,9 @@ export class NightStore {
         spec.stage,
         replayTarget.id,
         spec.version,
-        replayTarget.versions[spec.version].tag,
+        spec.version === 'buggy' || spec.version === 'fixed'
+          ? replayTarget.versions[spec.version].tag
+          : spec.version,
         spec.stage === 'A' ? 'targeted' : 'suite',
         JSON.stringify(spec.environment),
         spec.repeat,
@@ -146,23 +173,82 @@ export class NightStore {
       .prepare('SELECT 1 FROM night_jobs WHERE night_id=? AND stage=? LIMIT 1')
       .get(id, stage);
   }
-  queued(id: string) {
+  seedPlan(
+    id: string,
+    pairs: PairEvidence[],
+    jobs: JobSpec[],
+    zones: string[],
+  ) {
+    this.transaction(() => {
+      this.db
+        .prepare('UPDATE night_runs SET zones=? WHERE id=?')
+        .run(JSON.stringify(zones), id);
+      for (const job of jobs) this.add(id, job);
+      this.event(id, 'workload_planned', {
+        zones: zones.length,
+        jobs: jobs.length,
+        pairs,
+      });
+    });
+  }
+  pairs(id: string): PairEvidence[] | undefined {
+    const rows = this.db
+      .prepare(
+        `SELECT kind,data FROM night_events WHERE night_id=? AND kind IN ('workload_planned','pair_preflight') ORDER BY seq`,
+      )
+      .all(id);
+    let pairs: PairEvidence[] | undefined;
+    for (const row of rows) {
+      if (row.kind === 'workload_planned')
+        pairs = (JSON.parse(String(row.data)) as { pairs: PairEvidence[] })
+          .pairs;
+      else {
+        const pair = JSON.parse(String(row.data)) as PairEvidence;
+        pairs = pairs?.map((item) =>
+          item.version === pair.version && item.node === pair.node
+            ? pair
+            : item,
+        );
+      }
+    }
+    return pairs;
+  }
+  pairResult(id: string, pair: PairEvidence) {
+    this.transaction(() => {
+      if (pair.status === 'unsupported' && pair.nodeImage) {
+        this.db
+          .prepare(
+            `UPDATE night_jobs SET status='not_run' WHERE night_id=? AND version=? AND json_extract(environment,'$.nodeImage')=? AND status='queued'`,
+          )
+          .run(id, pair.version, pair.nodeImage);
+      }
+      this.event(id, 'pair_preflight', pair);
+    });
+  }
+  queued(id: string, scope?: QueueScope) {
     return (
       this.db
         .prepare(
-          `SELECT * FROM night_jobs WHERE night_id=? AND status='queued' ORDER BY priority IS NULL, priority, id`,
+          `SELECT * FROM night_jobs WHERE night_id=? AND status='queued' ${scopeClause} ORDER BY priority IS NULL, priority, id`,
         )
-        .all(id) as JobRow[]
+        .all(id, ...scopeArgs(scope)) as JobRow[]
     ).map(asJob);
   }
-  claim(id: string) {
+  hasQueued(id: string, scope: QueueScope) {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM night_jobs WHERE night_id=? AND status='queued' ${scopeClause} LIMIT 1`,
+      )
+      .get(id, ...scopeArgs(scope));
+  }
+  claim(id: string, scope?: QueueScope) {
     return this.transaction(() => {
       const row = this.db
         .prepare(
           `UPDATE night_jobs SET status='running',attempts=attempts+1,started_at=?,finished_at=NULL
-        WHERE id=(SELECT id FROM night_jobs WHERE night_id=? AND status='queued' ORDER BY priority IS NULL, priority, id LIMIT 1) RETURNING *`,
+        WHERE id=(SELECT id FROM night_jobs WHERE night_id=? AND status='queued' ${scopeClause} ORDER BY priority IS NULL, priority, id LIMIT 1) RETURNING *`,
         )
-        .get(this.now(), id) as JobRow | undefined;
+        .get(this.now(), id, ...scopeArgs(scope)) as JobRow | undefined;
       if (!row) return;
       this.event(id, 'job_start', { job: row.id, attempt: row.attempts });
       return asJob(row);
@@ -220,7 +306,7 @@ export class NightStore {
           job: job.id,
           attempt: job.attempts,
         });
-      } else if (job.stage === 'A' && job.repeat === 0 && outcome === 'fail') {
+      } else if (job.repeat === 0 && outcome === 'fail') {
         this.add(id, { ...job, repeat: 1 });
         this.add(id, { ...job, repeat: 2 });
         this.event(id, 'confirmation_repeats_queued', {
@@ -349,6 +435,7 @@ export class NightStore {
       failed: 0,
       quarantined: 0,
       interrupted: 0,
+      not_run: 0,
     };
     for (const row of this.db
       .prepare(
@@ -372,14 +459,18 @@ export class NightStore {
       .iterate(id);
     for (const row of rows) yield asJob(row as JobRow);
   }
-  plannerStart(id: string, phase: string, version: string, jobs: number) {
+  plannerStart(id: string, phase: string, version: string) {
     this.transaction(() => {
       this.db
         .prepare(
-          'UPDATE night_runs SET calls=calls+1,unknown=unknown+1,planner_at=?,planner_jobs=? WHERE id=?',
+          'UPDATE night_runs SET calls=calls+1,unknown=unknown+1,tokens=tokens+?,planner_at=? WHERE id=?',
         )
-        .run(this.now(), jobs, id);
-      this.event(id, 'planner_start', { phase, version });
+        .run(estimatedPlannerTokens, this.now(), id);
+      this.event(id, 'planner_start', {
+        phase,
+        version,
+        reservedInputTokens: estimatedPlannerTokens,
+      });
     });
   }
   hasEvent(id: string, kind: string) {
@@ -401,14 +492,20 @@ export class NightStore {
     decision: object,
     order?: number[],
     reset = false,
+    called = true,
   ) {
     this.transaction(() => {
-      if (tokens !== null)
+      if (called && tokens !== null)
         this.db
           .prepare(
             'UPDATE night_runs SET tokens=tokens+?,unknown=unknown-1 WHERE id=?',
           )
-          .run(tokens, id);
+          .run(tokens - estimatedPlannerTokens, id);
+      if (called && tokens === null)
+        this.event(id, 'planner_usage_estimated', {
+          phase,
+          inputTokens: estimatedPlannerTokens,
+        });
       if (reset)
         this.db
           .prepare(
@@ -424,7 +521,13 @@ export class NightStore {
       this.event(
         id,
         phase === 'prediction' ? 'prediction' : 'planner_decision',
-        { ...decision, inputTokens: tokens },
+        {
+          ...decision,
+          inputTokens: tokens,
+          ...(called && tokens === null
+            ? { estimatedInputTokens: estimatedPlannerTokens }
+            : {}),
+        },
       );
     });
   }
@@ -442,6 +545,33 @@ export class NightStore {
           .run(id);
       this.event(id, 'budget', { reason });
     });
+  }
+  completeBudget(id: string) {
+    this.transaction(() => {
+      const remaining = this.db
+        .prepare(
+          `UPDATE night_jobs SET status='not_run', finished_at=? WHERE night_id=? AND status IN ('queued','running','interrupted')`,
+        )
+        .run(this.now(), id);
+      this.db
+        .prepare(
+          `UPDATE night_runs SET status='completed',finished_at=? WHERE id=?`,
+        )
+        .run(this.now(), id);
+      this.event(id, 'night_end', {
+        status: 'completed',
+        reason: 'budget_exhausted',
+        remaining: remaining.changes,
+      });
+    });
+  }
+  completionReason(id: string) {
+    const row = this.db
+      .prepare(
+        `SELECT json_extract(data,'$.reason') reason FROM night_events WHERE night_id=? AND kind='night_end' ORDER BY seq DESC LIMIT 1`,
+      )
+      .get(id);
+    return row?.reason ?? null;
   }
   terminal(
     id: string,

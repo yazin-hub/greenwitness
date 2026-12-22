@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { redactReplayText } from '../runner/replay-target.js';
 
-export type Version = 'buggy' | 'fixed';
+export type Version = string;
 export type Environment = { tz: string; nodeImage: string; lang?: string };
 export type Stage = 'A' | 'B';
 export type JobSpec = {
@@ -311,11 +311,9 @@ export function plannerOrder(
 }
 
 export function budgetReason(
-  used: { calls: number; tokens: number; elapsedMs: number; unknown: number },
-  max: { calls: number; tokens: number; wallMs: number },
+  used: { calls: number; tokens: number },
+  max: { calls: number; tokens: number },
 ): string | undefined {
   if (used.calls >= max.calls) return 'calls';
   if (used.tokens >= max.tokens) return 'tokens';
-  if (used.elapsedMs >= max.wallMs) return 'wall-clock';
-  if (used.unknown > 0) return 'unreported usage';
 }

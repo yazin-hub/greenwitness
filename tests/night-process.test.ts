@@ -26,6 +26,7 @@ it('launches and reports a night through the public CLI with a mocked worker', a
     .mockImplementation(() => true);
   const config = join(root, 'config.json');
   writeFileSync(config, '{}');
+  vi.stubEnv('HOME', root);
   let id = '';
   vi.mocked(fork).mockImplementation((_script, args) => {
     id = args?.[1] ?? '';
@@ -56,6 +57,7 @@ it('launches and reports a night through the public CLI with a mocked worker', a
     expect(spawn).not.toHaveBeenCalled();
   } finally {
     write.mockRestore();
+    vi.unstubAllEnvs();
     rmSync(root, { recursive: true, force: true });
   }
 });

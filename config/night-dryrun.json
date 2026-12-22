@@ -1,13 +1,32 @@
 {
   "targeted": { "timeoutMs": 60000, "memoryMb": 1536 },
-  "suite": { "timeoutMs": 180000, "memoryMb": 4096 },
-  "stageAZoneLimit": 10,
-  "stageBZoneLimit": 10,
-  "extraNodeImages": [],
-  "plannerEveryJobs": 5,
-  "plannerEveryMinutes": 5,
+  "suite": { "timeoutMs": 180000, "memoryMb": 1536 },
+  "stageAZoneLimit": 2,
+  "stageBZoneLimit": 2,
+  "nodeImages": [
+    "node:20.11.0-bookworm-slim@sha256:ecc9a2581f8588014a49a523a9ed146d27963f6d988d11bd16bbdcb3598f5f98",
+    "node:18.19.0-bookworm-slim",
+    "node:22-bookworm-slim"
+  ],
+  "versions": [
+    { "tag": "v3.3.0", "sha": "3e4af151a9e31cb400f0b95f5ccbf5cac6bc081b" },
+    { "tag": "v3.3.1", "sha": "35c18587805aa0e8cc780c87ebd2f961dcfe8a76" },
+    {
+      "tag": "v4.4.0",
+      "sha": "cd53d2538cfa318404eff7ade6449b49bf34562e",
+      "nodes": [
+        "node:20.11.0-bookworm-slim@sha256:ecc9a2581f8588014a49a523a9ed146d27963f6d988d11bd16bbdcb3598f5f98",
+        "node:18.19.0-bookworm-slim",
+        "node:22-bookworm-slim"
+      ]
+    },
+    { "tag": "v3.0.0", "sha": "95b84c7e4ca73975dbd53b0e51b84fd053de99d7" },
+    { "tag": "v3.6.0", "sha": "ddb34e0833f55020d90a1e6ccb682df3265337d6" },
+    { "tag": "v4.0.0", "sha": "99b4e671d7c9ac21ac3109261d085fe861cec691" }
+  ],
+  "plannerEveryMinutes": 3,
   "plannerTimeoutMs": 45000,
   "maxRestarts": 20,
-  "minFreeGb": 2,
-  "budget": { "calls": 30, "tokens": 3000000, "wallMs": 2700000 }
+  "minFreeGb": 3,
+  "budget": { "calls": 40, "tokens": 4000000, "wallMs": 50400000 }
 }

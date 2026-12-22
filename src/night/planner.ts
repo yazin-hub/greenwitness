@@ -17,9 +17,10 @@ import {
 } from '@future-agi/omega-core';
 import { z } from 'zod';
 import { redactReplayText } from '../runner/replay-target.js';
-import type { NightStore } from '../storage/night-store.js';
+import type { NightStore, QueueScope } from '../storage/night-store.js';
 import type { NightConfig } from './config.js';
 import { budgetReason, parseJson, plannerOrder, zoneSchema } from './logic.js';
+import { plannerDue } from './workload.js';
 
 export type PlannerReply = {
   tokens: number | null;
@@ -178,15 +179,14 @@ export class NightPlanner {
     const night = this.store.night(this.id);
     const elapsedMs = this.store.now() - night.started_at;
     const remaining = this.config.budget.wallMs - elapsedMs;
-    const reason =
-      night.budget_stop ??
-      budgetReason({ ...night, elapsedMs }, this.config.budget) ??
-      (remaining < 5000 ? 'wall-clock' : undefined);
+    const reason = night.budget_stop ?? budgetReason(night, this.config.budget);
     if (reason) {
       this.store.stopPlanner(this.id, reason, true);
       return 0;
     }
-    return Math.min(remaining, this.config.plannerTimeoutMs);
+    return remaining < 5000
+      ? 0
+      : Math.min(remaining, this.config.plannerTimeoutMs);
   }
 
   private async call(
@@ -210,34 +210,58 @@ export class NightPlanner {
     const version = versions[phase];
     const limit = this.remaining();
     if (!limit) {
-      this.store.plannerEnd(this.id, phase, null, {
-        version,
-        status: 'unavailable',
-        reason: 'planner budget exhausted',
-      });
+      this.store.plannerEnd(
+        this.id,
+        phase,
+        null,
+        {
+          version,
+          status: 'unavailable',
+          reason: 'planner budget exhausted',
+        },
+        undefined,
+        false,
+        false,
+      );
       return;
     }
     let evidence: object;
     try {
       evidence = { zones, sources: await sources() };
     } catch {
-      this.store.plannerEnd(this.id, phase, null, {
-        version,
-        status: 'unavailable',
-        reason: 'cached evidence unavailable',
-      });
+      this.store.plannerEnd(
+        this.id,
+        phase,
+        null,
+        {
+          version,
+          status: 'unavailable',
+          reason: 'cached evidence unavailable',
+        },
+        undefined,
+        false,
+        false,
+      );
       return;
     }
     const timeout = this.remaining();
     if (!timeout) {
-      this.store.plannerEnd(this.id, phase, null, {
-        version,
-        status: 'unavailable',
-        reason: 'planner budget exhausted',
-      });
+      this.store.plannerEnd(
+        this.id,
+        phase,
+        null,
+        {
+          version,
+          status: 'unavailable',
+          reason: 'planner budget exhausted',
+        },
+        undefined,
+        false,
+        false,
+      );
       return;
     }
-    this.store.plannerStart(this.id, phase, version, 0);
+    this.store.plannerStart(this.id, phase, version);
     const reply = await this.call(
       `${version}: Predict, before seeing any test results, which zones represent distinct failure types for the date-fns getISOWeek historical replay. Use only the supplied data; do not use tools. Return ONLY JSON {"representatives":[{"zone":"listed zone","failureType":"short hypothesis"}]}. Use an empty list if no differences are expected.`,
       evidence,
@@ -274,36 +298,31 @@ export class NightPlanner {
     this.remaining();
   }
 
-  async reorder() {
+  async reorder(scope?: QueueScope) {
     const phase = 'reorder';
     const version = versions[phase];
     const night = this.store.night(this.id);
-    const counts = this.store.counts(this.id);
-    const finished = counts.done + counts.quarantined;
     const last = night.planner_at ?? night.started_at;
-    if (
-      finished - night.planner_jobs < this.config.plannerEveryJobs &&
-      this.store.now() - last < this.config.plannerEveryMinutes * 60_000
-    )
+    if (!plannerDue(this.store.now(), last, this.config.plannerEveryMinutes))
       return;
     const timeout = this.remaining();
     if (!timeout) return;
-    const queue = this.store.queued(this.id);
+    const queue = this.store.queued(this.id, scope);
     if (!queue.length) return;
     const images = [...new Set(queue.map((job) => job.environment.nodeImage))];
     const board = queue.map((job) => [
       job.id,
       job.stage,
       job.environment.tz,
-      job.version[0],
+      job.version,
       images.indexOf(job.environment.nodeImage),
       job.repeat,
     ]);
-    this.store.plannerStart(this.id, phase, version, finished);
+    this.store.plannerStart(this.id, phase, version);
     const reply = await this.call(
-      `${version}: Reorder remaining jobs to prioritize evidence for distinct failure types. Do not use tools. Each row on the board is [id,stage,zone,version (b/f),image index,repeat]. Return ONLY {"order":[...]} with every listed numeric id exactly once; you may not add or remove ids.`,
+      `${version}: Reorder remaining jobs to prioritize evidence for distinct failure types. Do not use tools. Each row on the board is [id,stage,zone,version tag,image index,repeat]. Return ONLY {"order":[...]} with every listed numeric id exactly once; you may not add or remove ids.`,
       {
-        counts,
+        counts: this.store.counts(this.id),
         failedStageAZones: this.store.failedZones(this.id),
         recent: this.store.recent(this.id),
         images,

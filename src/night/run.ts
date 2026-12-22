@@ -2,21 +2,27 @@ import { createHash } from 'node:crypto';
 import { readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { NightStore, SystemicPause } from '../storage/night-store.js';
+import type {
+  NightStore,
+  QueueScope,
+  SystemicPause,
+} from '../storage/night-store.js';
 import { exportNight, saveResult } from './artifacts.js';
-import { baseImage, configHash, configSchema } from './config.js';
+import { configHash, configSchema } from './config.js';
 import {
   discoverZones,
   ensureDisk,
   executeJob,
   preflight,
   predictionEvidence,
-  prepareImages,
+  preparePair,
   PreflightError,
   type Command,
+  type PreparedImage,
 } from './containers.js';
-import { inconclusive, matrix, parseJson, type Outcome } from './logic.js';
+import { inconclusive, parseJson, type Outcome } from './logic.js';
 import { NightPlanner, type Planner } from './planner.js';
+import { pairJobs, type PairEvidence } from './workload.js';
 
 export interface NightPaths {
   directory: string;
@@ -25,6 +31,7 @@ export interface NightPaths {
 }
 const heartbeatMs = 5 * 60_000;
 const diskPauseMs = 5 * 60_000;
+class WallClockExpired extends Error {}
 
 function diagnosticSignature(result: Outcome) {
   if (result.status !== 'inconclusive') return;
@@ -77,6 +84,23 @@ export async function runNight(
       'Stored night configuration does not match its hash.',
     );
   const { directory, scratch } = paths;
+  const remainingMs = () =>
+    night.started_at + config.budget.wallMs - store.now();
+  function requireTime() {
+    const remaining = remainingMs();
+    if (remaining <= 0) throw new WallClockExpired();
+    return remaining;
+  }
+  const timedRun: Command = (tool, args, timeoutMs) => {
+    // Always permit cleanup even when the test used the last of the budget.
+    if (tool === 'docker' && args[0] === 'container' && args[1] === 'rm')
+      return run(tool, args, timeoutMs);
+    return run(tool, args, Math.min(timeoutMs, requireTime()));
+  };
+  async function boundedWait(ms: number) {
+    await wait(Math.min(ms, requireTime()));
+    requireTime();
+  }
   function heartbeat() {
     store.event(id, 'heartbeat', { counts: store.counts(id) });
     exportNight(store, id, directory);
@@ -84,7 +108,7 @@ export async function runNight(
   async function pauseAndCheckSystemic(pause: SystemicPause) {
     exportNight(store, id, directory);
     const remaining = pause.until - store.now();
-    if (remaining > 0) await wait(remaining);
+    if (remaining > 0) await boundedWait(remaining);
     if (pause.number < 4) return false;
     store.terminal(
       id,
@@ -98,7 +122,7 @@ export async function runNight(
     if (!lowDisk) return true;
     store.event(id, 'disk_pause', { reason: lowDisk, delayMs: diskPauseMs });
     exportNight(store, id, directory);
-    await wait(diskPauseMs);
+    await boundedWait(diskPauseMs);
     const stillLow = lowDiskReason(checkDisk, paths, config.minFreeGb);
     if (!stillLow) return true;
     store.terminal(
@@ -119,82 +143,155 @@ export async function runNight(
   }, heartbeatMs);
   try {
     heartbeat();
-    const { mirror, images: bases } = await preflight(
-      run,
+    requireTime();
+    const saved = store.pairs(id);
+    const { mirror, pairs } = await preflight(
+      timedRun,
       config,
       directory,
       paths.mirror,
       scratch,
+      saved,
     );
-    // The supervisor removes interrupted containers before restarting the worker.
+    // The supervisor removes interrupted job containers before restarting the worker.
     for (const name of readdirSync(scratch))
       if (name.startsWith('build-'))
         rmSync(join(scratch, name), { recursive: true, force: true });
-    let zones: string[];
-    if (night.zones) zones = JSON.parse(night.zones) as string[];
+    const scheduler = new NightPlanner(store, id, config, planner);
+    const zones = await planWorkload(pairs, !!saved);
+    if (pairs.some(({ status }) => status === 'pending'))
+      await scheduler.predict(zones, () =>
+        predictionEvidence(timedRun, mirror),
+      );
+    const scopes = await prepareWorkload(pairs, mirror, scheduler);
+    const pending = store.pendingSystemicPause(id);
+    if (pending && (await pauseAndCheckSystemic(pending))) return;
+    if (await runScopes(scopes, scheduler)) store.terminal(id, 'completed');
+  } catch (error) {
+    if (
+      error instanceof WallClockExpired ||
+      (error instanceof PreflightError && remainingMs() <= 0)
+    )
+      store.completeBudget(id);
     else {
-      await run(
+      if (!(error instanceof PreflightError)) throw error;
+      store.terminal(id, 'aborted', error.message);
+      process.stderr.write(`Night aborted: ${error.message}\n`);
+    }
+  } finally {
+    clearInterval(timer);
+    if (store.night(id).status !== 'running')
+      exportNight(store, id, directory, true);
+  }
+
+  async function planWorkload(pairs: PairEvidence[], saved: boolean) {
+    let zones = night.zones ? (JSON.parse(night.zones) as string[]) : [];
+    if (saved) return zones;
+    const first = pairs.find(({ status }) => status === 'pending');
+    if (first && !night.zones) {
+      await timedRun(
         'docker',
         ['container', 'rm', '-f', `gw-night-${id}-zones`],
         15_000,
       );
-      zones = await discoverZones(run, id);
-      store.seed(
-        id,
-        'A',
-        matrix('A', zones, [baseImage], [], config.stageAZoneLimit),
-        zones,
-      );
+      zones = await discoverZones(timedRun, id, first.nodeImage);
     }
-    const scheduler = new NightPlanner(store, id, config, planner);
-    await scheduler.predict(zones, () => predictionEvidence(run, mirror));
-    const images = await prepareImages(run, bases, mirror, scratch, id, config);
-    const pending = store.pendingSystemicPause(id);
-    if (!(pending && (await pauseAndCheckSystemic(pending))))
-      await runQueue(images, zones, bases, scheduler);
-  } catch (error) {
-    if (!(error instanceof PreflightError)) throw error;
-    store.terminal(id, 'aborted', error.message);
-    process.stderr.write(`Night aborted: ${error.message}\n`);
-  } finally {
-    clearInterval(timer);
+    const jobs = pairs
+      .filter(({ nodeImage }) => nodeImage)
+      .flatMap((pair) => [
+        ...pairJobs(pair, 'A', zones, config.stageAZoneLimit),
+        ...pairJobs(pair, 'B', zones, config.stageBZoneLimit),
+      ]);
+    store.seedPlan(id, pairs, jobs, zones);
+    return zones;
   }
-  exportNight(store, id, directory, true);
 
-  async function runQueue(
-    images: Awaited<ReturnType<typeof prepareImages>>,
-    zones: string[],
-    bases: string[],
+  async function prepareOne(pair: PairEvidence, mirror: string, index: number) {
+    requireTime();
+    if (pair.status === 'unsupported') {
+      store.pairResult(id, pair);
+      return;
+    }
+    try {
+      const image = await preparePair(
+        timedRun,
+        pair,
+        mirror,
+        scratch,
+        id,
+        index,
+        config,
+      );
+      store.pairResult(id, {
+        ...pair,
+        status: 'supported',
+        command: image.command,
+      });
+      return image;
+    } catch (error) {
+      requireTime();
+      if (!(error instanceof PreflightError)) throw error;
+      store.pairResult(id, {
+        ...pair,
+        status: 'unsupported',
+        reason: error.message,
+      });
+    }
+  }
+
+  type PreparedScope = { scope: QueueScope; image: PreparedImage };
+  async function prepareWorkload(
+    pairs: PairEvidence[],
+    mirror: string,
     scheduler: NightPlanner,
   ) {
-    for (;;) {
-      if (!store.counts(id).queued) {
-        if (store.hasStage(id, 'B')) break;
-        store.seed(
-          id,
-          'B',
-          matrix(
-            'B',
-            zones,
-            bases,
-            store.failedZones(id),
-            config.stageBZoneLimit,
-          ),
-        );
-        exportNight(store, id, directory);
+    const scopes: PreparedScope[] = [];
+    for (const [index, pair] of pairs.entries()) {
+      const image = await prepareOne(pair, mirror, index);
+      if (image) {
+        const { version, nodeImage } = pair;
+        for (const stage of ['A', 'B'] as const)
+          scopes.push({ scope: { version, nodeImage, stage }, image });
       }
-      await scheduler.reorder();
-      if (!(await hasDiskForJob())) return;
-      const job = store.claim(id);
+      const next = scopes.find(({ scope }) => store.hasQueued(id, scope));
+      if (next) await scheduler.reorder(next.scope);
+    }
+    return scopes;
+  }
+
+  async function runScopes(scopes: PreparedScope[], scheduler: NightPlanner) {
+    for (let index = 0; index < scopes.length;) {
+      const { scope, image } = scopes[index]!;
+      const result = await runQueue(scope, image, scheduler);
+      if (result === 'stopped') return false;
+      // A systemic refund can requeue jobs from the previous pair or stage.
+      index = result === 'revisit' ? 0 : index + 1;
+    }
+    return true;
+  }
+
+  async function runQueue(
+    scope: QueueScope,
+    image: PreparedImage,
+    scheduler: NightPlanner,
+  ) {
+    while (store.hasQueued(id, scope)) {
+      requireTime();
+      await scheduler.reorder(scope);
+      requireTime();
+      if (!(await hasDiskForJob())) return 'stopped';
+      const job = store.claim(id, scope);
       if (!job) throw new Error('Night queue unexpectedly empty.');
       let result: Outcome;
       try {
-        result = await executeJob(run, id, job, images, config, scratch);
-      } catch {
+        result = await executeJob(timedRun, id, job, image, config, scratch);
+      } catch (error) {
+        if (error instanceof WallClockExpired) throw error;
         result = inconclusive(
           'Job runner could not launch, read or clean up the container.',
         );
       }
+      if (result.status === 'inconclusive') requireTime();
       const pause = store.finish(
         id,
         job,
@@ -202,8 +299,9 @@ export async function runNight(
         saveResult(directory, job, result),
         diagnosticSignature(result),
       );
-      if (pause && (await pauseAndCheckSystemic(pause))) return;
+      if (pause)
+        return (await pauseAndCheckSystemic(pause)) ? 'stopped' : 'revisit';
     }
-    store.terminal(id, 'completed');
+    return 'done';
   }
 }

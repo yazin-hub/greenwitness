@@ -17,7 +17,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { progress } from '../src/night/artifacts.js';
 import { nightCli } from '../src/night/cli.js';
-import { baseImage, configSchema } from '../src/night/config.js';
+import {
+  baseImage,
+  configSchema,
+  requestedPairs,
+} from '../src/night/config.js';
 import {
   discoverZones,
   ensureDisk,
@@ -25,7 +29,7 @@ import {
   nightScratch,
   preflight,
   PreflightError,
-  prepareImages,
+  preparePair,
   type Command,
 } from '../src/night/containers.js';
 import { inconclusive, matrix, type Outcome } from '../src/night/logic.js';
@@ -47,7 +51,6 @@ const buggy = `sha256:${'1'.repeat(64)}`;
 const fixed = `sha256:${'2'.repeat(64)}`;
 const config = configSchema.parse({
   minFreeGb: 0.25,
-  plannerEveryJobs: 1,
   plannerEveryMinutes: 1,
 });
 const ok = (stdout = '') => ({ exitCode: 0, stdout });
@@ -92,24 +95,36 @@ function isCanary(args: string[]) {
   return args.some((arg) => arg.endsWith('-canary'));
 }
 
+const reportCommand = [
+  'node_modules/.bin/vitest',
+  'run',
+  '--reporter=json',
+  '--outputFile=/out/report.json',
+];
+const prepared = { id: buggy, command: reportCommand };
+const isJobRun = (args: string[]) =>
+  args.includes(reportCommand[0]!) && !args.includes('TZ=Etc/UTC');
+
 function fakeCommands() {
   return vi.fn<Command>(async (tool, args) => {
     if (tool === 'git') {
       if (args[2] === 'rev-parse')
         return ok(
-          args[3]?.includes('v3.3.0')
+          args[4]?.includes('v3.3.0')
             ? replayTarget.versions.buggy.sha
             : replayTarget.versions.fixed.sha,
         );
       if (args[2] === 'show') return ok('cached evidence');
+      if (args[2] === 'ls-tree')
+        return ok('package-lock.json\nvitest.config.ts');
       return ok();
     }
     if (args[0] === 'image' && args[1] === 'inspect') {
       if (args[3]?.includes('RepoDigests'))
         return ok(JSON.stringify([args[4]]));
-      const version = args[4]?.endsWith('buggy') ? 'buggy' : 'fixed';
+      const version = args[4]?.endsWith('v3.3.0') ? 'buggy' : 'fixed';
       return ok(
-        `${version === 'buggy' ? buggy : fixed} ${baseImage}:${replayTarget.versions[version].sha}`,
+        `${version === 'buggy' ? buggy : fixed} ${baseImage}:${replayTarget.versions[version].sha}:c6`,
       );
     }
     if (args[0] === 'run') {
@@ -120,6 +135,7 @@ function fakeCommands() {
         );
         return ok();
       }
+      if (args.includes('-p')) return ok('0.34.6');
       if (args.includes('node')) return ok(JSON.stringify(zones));
       const path = outputMount(args);
       const failed = args.includes(buggy) && args.includes('TZ=Asia/Tokyo');
@@ -255,7 +271,11 @@ it('records a terminal reason without requeueing beyond the restart limit', asyn
 
 it('saves prediction before Stage A and completes both stages despite invalid and rate-limited planner batches', async () => {
   store.create(id, config);
-  const run = fakeCommands();
+  const baseline = fakeCommands();
+  const run = vi.fn<Command>((tool, args, timeout) => {
+    if (isJobRun(args)) at += 60_000;
+    return baseline(tool, args, timeout);
+  });
   const planner = vi
     .fn<Planner>()
     .mockResolvedValue({ tokens: 11, text: '{"order":[999]}' })
@@ -271,22 +291,24 @@ it('saves prediction before Stage A and completes both stages despite invalid an
   );
   expect(events).toContainEqual(
     expect.objectContaining({
-      kind: 'budget',
-      data: { reason: 'unreported usage' },
+      kind: 'planner_usage_estimated',
+      data: { phase: 'reorder', inputTokens: 100_000 },
     }),
   );
-  const calls = run.mock.calls
-    .map(([, args]) => args)
-    .filter((args) => args.includes('vitest'));
-  expect(calls).toHaveLength(10);
-  expect(calls[6]).toContain('TZ=Asia/Tokyo');
-  expect(calls[6]).not.toContain(replayTarget.testFile);
+  const calls = run.mock.calls.map(([, args]) => args).filter(isJobRun);
+  expect(calls).toHaveLength(12);
+  expect(calls[5]).toContain('TZ=Asia/Tokyo');
+  expect(calls[5]).not.toContain(replayTarget.testFile);
+  expect(planner.mock.calls.length).toBeGreaterThan(2);
+  expect(store.night(id)).toMatchObject({ unknown: 1, budget_stop: null });
   const summary = readFileSync(join(paths.directory, 'summary.json'), 'utf8');
   const timeline = readFileSync(
     join(paths.directory, 'timeline.jsonl'),
     'utf8',
   );
-  expect(summary).toContain('candidate_regression');
+  expect(
+    readFileSync(join(paths.directory, 'findings.json'), 'utf8'),
+  ).toContain('candidate_regression');
   expect(summary).toContain('completed');
   expect(timeline).toContain('heartbeat');
   expect(timeline).not.toContain('private offset');
@@ -398,7 +420,13 @@ it('runs the pinned inventory and rejects missing cache, bad digests, bad tags a
       paths.mirror,
       paths.scratch,
     ),
-  ).toEqual({ mirror: paths.mirror, images: [baseImage] });
+  ).toMatchObject({
+    mirror: paths.mirror,
+    pairs: [
+      { version: 'v3.3.0', nodeImage: baseImage, status: 'pending' },
+      { version: 'v3.3.1', nodeImage: baseImage, status: 'pending' },
+    ],
+  });
   expect(await discoverZones(commands, id)).toEqual([...zones].sort());
   const unavailable = vi
     .fn<Command>()
@@ -424,21 +452,49 @@ it('runs the pinned inventory and rejects missing cache, bad digests, bad tags a
       paths.scratch,
     ),
   ).rejects.toThrow('cache missing');
-  const badImage = vi
-    .fn<Command>()
-    .mockResolvedValueOnce(ok())
-    .mockResolvedValueOnce(ok('[]'));
-  await expect(
-    preflight(badImage, config, paths.directory, paths.mirror, paths.scratch),
-  ).rejects.toThrow('Could not verify local registry digest');
-  const badTag = vi
-    .fn<Command>()
-    .mockResolvedValueOnce(ok())
-    .mockResolvedValueOnce(ok(JSON.stringify([baseImage])))
-    .mockResolvedValueOnce(ok(buggy));
-  await expect(
-    preflight(badTag, config, paths.directory, paths.mirror, paths.scratch),
-  ).rejects.toThrow('unexpected commit');
+  const badImage = vi.fn<Command>().mockResolvedValue(ok('[]'));
+  expect(
+    (
+      await preflight(
+        badImage,
+        config,
+        paths.directory,
+        paths.mirror,
+        paths.scratch,
+      )
+    ).pairs,
+  ).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        status: 'unsupported',
+        reason: expect.stringContaining(
+          'Could not verify local registry digest',
+        ),
+      }),
+    ]),
+  );
+  const badTag = vi.fn<Command>((tool, args, timeout) =>
+    args[2] === 'rev-parse' && args[4]?.includes('v3.3.0')
+      ? Promise.resolve(ok(buggy))
+      : commands(tool, args, timeout),
+  );
+  expect(
+    (
+      await preflight(
+        badTag,
+        config,
+        paths.directory,
+        paths.mirror,
+        paths.scratch,
+      )
+    ).pairs,
+  ).toMatchObject([
+    {
+      status: 'unsupported',
+      reason: expect.stringContaining('unexpected commit'),
+    },
+    { status: 'pending' },
+  ]);
   await expect(
     discoverZones(
       vi
@@ -463,40 +519,46 @@ it('builds missing dependency images and passes their immutable IDs rather than 
     }
     return baseline(tool, args, timeout);
   });
-  const images = await prepareImages(
+  const image = await preparePair(
     run,
-    [baseImage],
+    {
+      version: 'v3.3.0',
+      sha: replayTarget.versions.buggy.sha,
+      node: baseImage,
+      nodeImage: baseImage,
+    },
     paths.mirror,
     paths.scratch,
     id,
+    0,
     config,
   );
-  expect(images.get(baseImage)).toEqual({ buggy, fixed });
+  expect(image).toEqual(prepared);
   expect(run.mock.calls.filter(([, args]) => args[0] === 'build')).toHaveLength(
-    2,
+    1,
   );
   store.create(id, config);
   store.seed(id, 'B', matrix('B', zones, [baseImage]), zones);
   const job = store.claim(id)!;
   expect(
-    (await executeJob(run, id, job, images, config, paths.scratch)).status,
+    (await executeJob(run, id, job, image, config, paths.scratch)).status,
   ).toBe('pass');
   expect(run).toHaveBeenCalledWith(
     'docker',
-    expect.arrayContaining([buggy, '4096m', '--no-install']),
+    expect.arrayContaining([buggy, '1536m', reportCommand[0]]),
     600_000,
   );
   const broken = vi
     .fn<Command>()
     .mockResolvedValue({ exitCode: null, stdout: '', failure: 'timeout' });
   expect(
-    await executeJob(broken, id, job, images, config, paths.scratch),
+    await executeJob(broken, id, job, image, config, paths.scratch),
   ).toEqual({
     ...inconclusive('timeout'),
     container: { exitCode: null, tail: [] },
   });
   expect(
-    (await executeJob(broken, id, job, new Map(), config, paths.scratch))
+    (await executeJob(broken, id, job, undefined, config, paths.scratch))
       .status,
   ).toBe('inconclusive');
   expect(
@@ -505,7 +567,7 @@ it('builds missing dependency images and passes their immutable IDs rather than 
         vi.fn<Command>().mockResolvedValue(ok()),
         id,
         job,
-        images,
+        image,
         config,
         paths.scratch,
       )
@@ -544,7 +606,7 @@ it('keeps heartbeats ticking while waiting on a long job', async () => {
     const baseline = fakeCommands();
     let runningHeartbeat = false;
     const run = vi.fn<Command>(async (tool, args, timeout) => {
-      if (args.includes('vitest') && !runningHeartbeat) {
+      if (isJobRun(args) && !runningHeartbeat) {
         at += 5 * 60_000;
         vi.advanceTimersByTime(5 * 60_000);
         runningHeartbeat = [...store.events(id)].some(
@@ -620,7 +682,7 @@ it('tests the identical offline output mount before jobs and restores 0700 befor
   const baseline = fakeCommands();
   const mounts = new Map<string, string>();
   const run = vi.fn<Command>(async (tool, args, timeout) => {
-    if (args[0] === 'run' && (isCanary(args) || args.includes('vitest'))) {
+    if (args[0] === 'run' && (isCanary(args) || isJobRun(args))) {
       const output = outputMount(args);
       expect(statSync(output).mode & 0o777).toBe(0o777);
       mounts.set(args[args.indexOf('--name') + 1]!, output);
@@ -641,7 +703,7 @@ it('tests the identical offline output mount before jobs and restores 0700 befor
     .map(([, args]) => args)
     .filter((args) => args[0] === 'run');
   expect(isCanary(runs[0]!)).toBe(true);
-  const job = runs.find((args) => args.includes('vitest'))!;
+  const job = runs.find((args) => isJobRun(args))!;
   for (const args of [runs[0]!, job]) {
     expect(args[args.indexOf('--network') + 1]).toBe('none');
     expect(args[args.indexOf('--user') + 1]).toBe('1000:1000');
@@ -698,7 +760,7 @@ it.each([undefined, '{malformed'])(
       run,
       id,
       job,
-      new Map([[baseImage, { buggy, fixed }]]),
+      prepared,
       config,
       paths.scratch,
     );
@@ -720,7 +782,7 @@ it('refunds matching failures, backs off with timestamps, then stops after four 
   const baseline = fakeCommands();
   let launches = 0;
   const run = vi.fn<Command>(async (tool, args, timeout) =>
-    args.includes('vitest')
+    isJobRun(args)
       ? { exitCode: 1, stdout: `EACCES /out/report.json (${++launches}ms)` }
       : baseline(tool, args, timeout),
   );
@@ -732,7 +794,7 @@ it('refunds matching failures, backs off with timestamps, then stops after four 
       data: { delayMs: ms },
     });
     expect(store.counts(id)).toMatchObject({
-      queued: 4,
+      queued: 8,
       quarantined: 0,
       running: 0,
     });
@@ -774,7 +836,7 @@ it('resets backoff on a conclusive job', async () => {
   const baseline = fakeCommands();
   let launches = 0;
   const run = vi.fn<Command>(async (tool, args, timeout) => {
-    if (args.includes('vitest')) {
+    if (isJobRun(args)) {
       launches++;
       if (launches <= 11 && launches !== 6)
         return { exitCode: 1, stdout: 'same cause' };
@@ -801,7 +863,7 @@ it('counts only consecutive failures with the same signature, not just the same 
   const baseline = fakeCommands();
   let launches = 0;
   const run = vi.fn<Command>((tool, args, timeout) =>
-    args.includes('vitest')
+    isJobRun(args)
       ? Promise.resolve({
           exitCode: 1,
           stdout: ++launches % 2 ? 'permission denied' : 'reporter crashed',
@@ -827,7 +889,7 @@ it('resumes a recorded systemic pause without forgetting its deadline', async ()
   store.create(id, config);
   const baseline = fakeCommands();
   const broken = vi.fn<Command>((tool, args, timeout) =>
-    args.includes('vitest')
+    isJobRun(args)
       ? Promise.resolve({ exitCode: 1, stdout: 'permission denied' })
       : baseline(tool, args, timeout),
   );
@@ -863,9 +925,7 @@ it.each([true, false])(
         throw new PreflightError('Insufficient free disk: need 2 GiB.');
     });
     const wait = vi.fn(async () => {
-      expect(run.mock.calls.some(([, args]) => args.includes('vitest'))).toBe(
-        false,
-      );
+      expect(run.mock.calls.some(([, args]) => isJobRun(args))).toBe(false);
       expect(store.counts(id).running).toBe(0);
       low = !recovers;
     });
@@ -899,7 +959,15 @@ it.each([true, false])(
 it('upgrades an existing SQLite night without losing child jobs or events', () => {
   const path = join(root, 'legacy.sqlite');
   const old = new DatabaseSync(path);
-  old.exec(nightMigration.replace(",'systemic_failure','disk_low'", ''));
+  old.exec(
+    nightMigration
+      .replace(",'systemic_failure','disk_low'", '')
+      .replace(',\u0027not_run\u0027', '')
+      .replace(
+        'version TEXT NOT NULL,',
+        "version TEXT NOT NULL CHECK(version IN ('buggy','fixed')),",
+      ),
+  );
   old
     .prepare(
       "INSERT INTO night_runs (id,config_hash,config,started_at,status) VALUES (?, '', '{}', 0, 'running')",
@@ -929,6 +997,336 @@ it('upgrades an existing SQLite night without losing child jobs or events', () =
   } finally {
     upgraded.close();
   }
+});
+
+it('runs the eight-pair dry matrix with verified Node digests, fetches missing tags, and isolates pair failures', async () => {
+  const readConfig = (file: string) =>
+    configSchema.parse(
+      JSON.parse(
+        readFileSync(new URL(`../config/${file}`, import.meta.url), 'utf8'),
+      ) as unknown,
+    );
+  const night = readConfig('night.json');
+  const dry = readConfig('night-dryrun.json');
+  const settings = { ...dry, minFreeGb: 0.25 };
+  const specs = requestedPairs(settings);
+  expect(specs).toEqual(requestedPairs(night));
+  expect(specs.map(({ version }) => version)).toEqual([
+    'v3.3.0',
+    'v3.3.1',
+    'v4.4.0',
+    'v4.4.0',
+    'v4.4.0',
+    'v3.0.0',
+    'v3.6.0',
+    'v4.0.0',
+  ]);
+  expect(night).toMatchObject({
+    suite: { memoryMb: 1536 },
+    minFreeGb: 3,
+    budget: { wallMs: 50_400_000, calls: 40, tokens: 4_000_000 },
+  });
+  expect(dry).toMatchObject({
+    stageAZoneLimit: 2,
+    stageBZoneLimit: 2,
+    plannerEveryMinutes: 3,
+  });
+  store.create(id, settings);
+  const imageDigests = new Map(
+    settings.nodeImages.map((node, index) => [
+      node,
+      node.split('@')[1] ?? `sha256:${String(index + 3).repeat(64)}`,
+    ]),
+  );
+  const built = new Map<string, string>();
+  let fetched = false;
+  let latestSuiteAttempts = 0;
+  const run = vi.fn<Command>(async (tool, args) => {
+    if (tool === 'git') {
+      if (args[2] === 'fetch') {
+        fetched = true;
+        expect(args).toContain('refs/tags/v4.4.0:refs/tags/v4.4.0');
+      }
+      if (args[2] === 'rev-parse') {
+        const spec = specs.find(
+          ({ version }) => args[4] === `refs/tags/${version}^{commit}`,
+        )!;
+        return spec.version === 'v4.4.0' && !fetched
+          ? { exitCode: 1, stdout: '' }
+          : ok(spec.sha);
+      }
+      if (args[2] === 'ls-tree')
+        return ok(
+          `${args[4] === specs[2]?.sha ? 'pnpm-lock.yaml' : 'package-lock.json'}\nvitest.ci.config.ts`,
+        );
+      if (args[2] === 'archive')
+        expect(specs.some(({ sha }) => sha === args.at(-1))).toBe(true);
+      return ok();
+    }
+    if (args[0] === 'image') {
+      if (args[3]?.includes('RepoDigests')) {
+        const ref = args[4]!;
+        return ok(
+          JSON.stringify([
+            `node@${ref.split('@')[1] ?? imageDigests.get(ref)}`,
+          ]),
+        );
+      }
+      const result = built.get(args[4]!);
+      return result ? ok(result) : { exitCode: 1, stdout: '' };
+    }
+    if (args[0] === 'build') {
+      const name = args[args.indexOf('--tag') + 1]!;
+      const index = Number(name.split('-').at(-2));
+      const input = args[args.indexOf('--label') + 1]!.split('=')[1]!;
+      expect(args[args.indexOf('--build-arg') + 1]).toContain('@sha256:');
+      at += 180_000;
+      const recipe = readFileSync(join(args.at(-1)!, 'Dockerfile'), 'utf8');
+      const version = specs[index]?.version;
+      expect(recipe).toContain(
+        version === 'v4.4.0'
+          ? 'corepack pnpm install --frozen-lockfile'
+          : 'npm ci',
+      );
+      if (version === 'v3.0.0')
+        return { exitCode: 1, stdout: 'locked dependency unsupported' };
+      built.set(name, `sha256:${String(index + 1).repeat(64)} ${input}`);
+    }
+    if (args[0] === 'run') {
+      expect(args[args.indexOf('--network') + 1]).toBe('none');
+      if (isCanary(args))
+        writeFileSync(
+          join(outputMount(args), 'report.json'),
+          'greenwitness-output-ok',
+        );
+      else if (args.includes('-p')) return ok('3.0.0');
+      else if (args.includes('node')) return ok(JSON.stringify(zones));
+      else {
+        expect(args).toContain('--maxWorkers=2');
+        if (
+          args.includes(`sha256:${'7'.repeat(64)}`) ||
+          (args.includes(`sha256:${'8'.repeat(64)}`) &&
+            !args.includes('--config'))
+        )
+          return { exitCode: 1, stdout: 'cannot run config' };
+        const failed =
+          args.includes(`sha256:${'3'.repeat(64)}`) &&
+          args.includes('TZ=Asia/Tokyo') &&
+          !args.includes(replayTarget.testFile) &&
+          ++latestSuiteAttempts !== 2;
+        writeFileSync(
+          join(outputMount(args), 'report.json'),
+          JSON.stringify({
+            success: !failed,
+            testResults: [
+              {
+                name: `/home/node/replay/${replayTarget.testFile}`,
+                status: failed ? 'failed' : 'passed',
+                assertionResults: [],
+              },
+            ],
+          }),
+        );
+        return { exitCode: Number(failed), stdout: '' };
+      }
+    }
+    return ok();
+  });
+  const planner = vi.fn<Planner>().mockResolvedValue({ tokens: 1 });
+  await runNight(store, id, paths, run, planner);
+  expect(store.night(id).status).toBe('completed');
+  expect(planner.mock.calls.length).toBeGreaterThan(3);
+  const commands = run.mock.calls.map(([, args]) => args);
+  expect(commands.filter((args) => args[2] === 'fetch')).toHaveLength(1);
+  expect(commands.filter((args) => args[0] === 'pull')).toHaveLength(2);
+  expect(commands.filter((args) => args[0] === 'build')).toHaveLength(8);
+  const jobs = commands.filter(isJobRun);
+  expect(jobs).toHaveLength(26);
+  const order = jobs.map((args) => args.find((arg) => /^sha256:/u.test(arg)));
+  expect([...new Set(order)]).toEqual(
+    [1, 2, 3, 4, 5, 8].map((index) => `sha256:${String(index).repeat(64)}`),
+  );
+  for (const image of new Set(order)) {
+    const group = jobs.filter((args) => args.includes(image!));
+    expect(group.map((args) => args.includes(replayTarget.testFile))).toEqual([
+      true,
+      true,
+      ...Array<boolean>(image === `sha256:${'3'.repeat(64)}` ? 4 : 2).fill(
+        false,
+      ),
+    ]);
+  }
+  const findings = JSON.parse(
+    readFileSync(join(paths.directory, 'findings.json'), 'utf8'),
+  ) as { coverage: unknown[] };
+  expect(findings.coverage).toHaveLength(8);
+  expect(findings).toMatchObject({
+    latest: { unverifiedCandidates: 1 },
+    findings: [
+      {
+        file: replayTarget.testFile,
+        zone: 'Asia/Tokyo',
+        classifications: ['still_failing_latest', 'brittle_or_drift', 'flaky'],
+        failures: [{ version: 'v4.4.0', stage: 'B', confirmation: 'flaky' }],
+      },
+    ],
+  });
+  expect(findings.coverage).toContainEqual(
+    expect.objectContaining({
+      version: 'v3.0.0',
+      status: 'unsupported',
+      reason: expect.stringContaining('locked dependency unsupported'),
+      coverage: expect.objectContaining({
+        B: { planned: 2, conclusive: 0, inconclusive: 0, notRun: 2 },
+      }),
+    }),
+  );
+  expect(findings.coverage).toContainEqual(
+    expect.objectContaining({
+      version: 'v3.6.0',
+      status: 'unsupported',
+      reason: expect.stringContaining('Vitest JSON canary failed'),
+    }),
+  );
+  expect(findings.coverage).toContainEqual(
+    expect.objectContaining({
+      version: 'v4.0.0',
+      status: 'supported',
+      command: expect.arrayContaining(['--config', 'vitest.ci.config.ts']),
+    }),
+  );
+  expect(findings.coverage).toContainEqual(
+    expect.objectContaining({
+      version: 'v4.4.0',
+      node: 'node:22-bookworm-slim',
+      nodeImage: `node:22-bookworm-slim@sha256:${'5'.repeat(64)}`,
+      status: 'supported',
+    }),
+  );
+  run.mockClear();
+  await preflight(
+    run,
+    settings,
+    paths.directory,
+    paths.mirror,
+    paths.scratch,
+    store.pairs(id),
+  );
+  expect(
+    run.mock.calls.some(
+      ([, args]) => args[0] === 'pull' || args[2] === 'fetch',
+    ),
+  ).toBe(false);
+});
+
+it('caps an in-flight test at the wall deadline, cleans it up, and reports not-run coverage as normal completion', async () => {
+  const settings = configSchema.parse({
+    ...config,
+    budget: { ...config.budget, wallMs: 20_000 },
+  });
+  store.create(id, settings);
+  const baseline = fakeCommands();
+  let jobCalls = 0;
+  const run = vi.fn<Command>(async (tool, args, timeout) => {
+    if (isJobRun(args)) {
+      jobCalls++;
+      if (jobCalls === 1) at += 5_000;
+      else {
+        expect(timeout).toBe(15_000);
+        at += timeout;
+        return { exitCode: null, stdout: '', failure: 'deadline reached' };
+      }
+    }
+    return baseline(tool, args, timeout);
+  });
+  await runNight(
+    store,
+    id,
+    paths,
+    run,
+    vi.fn<Planner>().mockResolvedValue({ tokens: 0 }),
+  );
+  expect(jobCalls).toBe(2);
+  expect(progress(store, id)).toMatchObject({
+    status: 'completed',
+    completionReason: 'budget_exhausted',
+    counts: { done: 1, not_run: 7, queued: 0, running: 0 },
+  });
+  expect(run).toHaveBeenCalledWith(
+    'docker',
+    ['container', 'rm', '-f', `gw-night-${id}-2-1`],
+    15_000,
+  );
+  const findings = JSON.parse(
+    readFileSync(join(paths.directory, 'findings.json'), 'utf8'),
+  ) as unknown;
+  expect(findings).toMatchObject({
+    completionReason: 'budget_exhausted',
+    coverage: [
+      {
+        version: 'v3.3.0',
+        coverage: {
+          A: { planned: 2, conclusive: 1, notRun: 1 },
+          B: { planned: 2, conclusive: 0, notRun: 2 },
+        },
+      },
+      {
+        version: 'v3.3.1',
+        coverage: {
+          A: { planned: 2, conclusive: 0, notRun: 2 },
+          B: { planned: 2, conclusive: 0, notRun: 2 },
+        },
+      },
+    ],
+  });
+});
+
+it('exports pending pair coverage without launching preflight when the wall clock already expired', async () => {
+  store.create(id, config);
+  at += config.budget.wallMs;
+  const run = vi.fn<Command>();
+  await runNight(store, id, paths, run, vi.fn<Planner>());
+  expect(run).not.toHaveBeenCalled();
+  expect(
+    JSON.parse(
+      readFileSync(join(paths.directory, 'findings.json'), 'utf8'),
+    ) as unknown,
+  ).toMatchObject({
+    completionReason: 'budget_exhausted',
+    zoneInventoryAvailable: false,
+    coverage: [{ status: 'pending' }, { status: 'pending' }],
+  });
+});
+
+it('charges unreported planner usage only after a call, continues until the token cap, and ignores job throughput', async () => {
+  const settings = configSchema.parse({
+    ...config,
+    budget: { ...config.budget, tokens: 200_000 },
+  });
+  store.create(id, settings);
+  store.seed(id, 'A', matrix('A', zones, [baseImage]), zones);
+  const plan = vi.fn<Planner>().mockResolvedValue({ tokens: null });
+  const planner = new NightPlanner(store, id, settings, plan);
+  store.finish(id, store.claim(id)!, pass, 'result.json');
+  await planner.reorder();
+  expect(plan).not.toHaveBeenCalled();
+  at += 60_000;
+  await planner.reorder();
+  expect(store.night(id)).toMatchObject({
+    tokens: 100_000,
+    unknown: 1,
+    budget_stop: null,
+  });
+  at += 60_000;
+  await planner.reorder();
+  expect(store.night(id)).toMatchObject({
+    tokens: 200_000,
+    unknown: 2,
+    budget_stop: 'tokens',
+  });
+  at += 60_000;
+  await planner.reorder();
+  expect(plan).toHaveBeenCalledTimes(2);
 });
 
 it('reports CLI status without calling Docker or Tirion and rejects mixed options', async () => {

@@ -19,11 +19,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { z } from 'zod';
 import { killOwnedGroup, observeChild } from '../runner/baseline-process.js';
 import { stateRoot } from '../runner/baseline-state.js';
-import {
-  imageDigest,
-  installRecipe,
-  isolatedTestArgs,
-} from '../runner/replay-engine.js';
+import { isolatedTestArgs } from '../runner/replay-engine.js';
 import {
   digestSchema,
   replayTarget,
@@ -37,16 +33,15 @@ import {
   restrictedEnvironment,
 } from '../runner/toolchain.js';
 import type { NightJob } from '../storage/night-store.js';
-import { baseImage, type NightConfig } from './config.js';
+import { baseImage, requestedPairs, type NightConfig } from './config.js';
+import { reporterCommands, type Pair, type PairEvidence } from './workload.js';
 import {
   inconclusive,
   parseJson,
   parseReport,
   reportBytes,
-  versions,
   zoneSchema,
   type Outcome,
-  type Version,
 } from './logic.js';
 
 export type Command = (
@@ -59,7 +54,7 @@ export type Command = (
   outputTail?: string;
   failure?: string;
 }>;
-export type Images = Map<string, Record<Version, string>>;
+export type PreparedImage = { id: string; command: string[] };
 export class PreflightError extends Error {}
 
 export const command: Command = async (tool, args, timeoutMs) => {
@@ -85,7 +80,8 @@ export const command: Command = async (tool, args, timeoutMs) => {
       killGraceMs: 1000,
       outputLimit: 2 * 1024 * 1024,
       captureTail:
-        tool === 'docker' && args.includes('--outputFile=/out/report.json'),
+        tool === 'docker' &&
+        (args[0] === 'build' || args.includes('--outputFile=/out/report.json')),
       hardKill: (child) => killOwnedGroup(child.pid),
     },
   );
@@ -135,8 +131,16 @@ async function required(
   timeout = 15_000,
 ) {
   const result = await run(tool, args, timeout);
-  if (result.exitCode !== 0 || result.failure)
-    throw new PreflightError(message);
+  if (result.exitCode !== 0 || result.failure) {
+    const detail = sanitizeOutput(
+      result.failure ?? result.outputTail ?? result.stdout,
+      [homedir()],
+    )
+      .slice(-3)
+      .join(' ')
+      .slice(0, 500);
+    throw new PreflightError(detail ? `${message} ${detail}` : message);
+  }
   return result.stdout.trim();
 }
 
@@ -146,6 +150,7 @@ export async function preflight(
   directory: string,
   mirrorPath: string,
   scratch: string,
+  previous: PairEvidence[] = [],
 ) {
   requireHomeScratch(scratch, true);
   ensureDisk(directory, config.minFreeGb);
@@ -164,48 +169,133 @@ export async function preflight(
       'date-fns cache missing or inaccessible; populate it with the historical replay first.',
     );
   }
-  const images = [baseImage, ...config.extraNodeImages];
-  for (const image of images) {
-    const pin = image.slice('node@'.length);
-    const digests = await required(
+  const images = new Map<string, Promise<string>>();
+  const tags = new Map<string, Promise<void>>();
+  const pairs: PairEvidence[] = [];
+  for (const spec of requestedPairs(config)) {
+    const prior = previous.find(
+      ({ version, node }) => version === spec.version && node === spec.node,
+    );
+    if (prior?.status === 'unsupported') {
+      pairs.push(prior);
+      continue;
+    }
+    let nodeImage = prior?.nodeImage ?? '';
+    try {
+      const resolveImage =
+        images.get(spec.node) ?? pinNode(run, nodeImage || spec.node);
+      images.set(spec.node, resolveImage);
+      nodeImage = await resolveImage;
+      const verify =
+        tags.get(spec.version) ??
+        verifyTag(run, mirror, spec.version, spec.sha);
+      tags.set(spec.version, verify);
+      await verify;
+      pairs.push({ ...spec, nodeImage, status: 'pending' });
+    } catch (error) {
+      if (!(error instanceof PreflightError)) throw error;
+      pairs.push({
+        ...spec,
+        nodeImage,
+        status: 'unsupported',
+        reason: error.message,
+      });
+    }
+  }
+  const canary = pairs.find(({ status }) => status === 'pending');
+  if (canary) await checkOutputMount(run, scratch, canary.nodeImage);
+  return { mirror, pairs };
+}
+
+async function pinNode(run: Command, reference: string) {
+  const [name, pin] = reference.split('@');
+  const pull = () =>
+    required(
       run,
       'docker',
-      ['image', 'inspect', '--format', '{{json .RepoDigests}}', image],
-      `Pinned image is not local: ${image}. Pull it first.`,
+      ['pull', reference],
+      `Cannot pull ${reference}.`,
+      300_000,
     );
-    try {
-      imageDigest(digests, {
-        ...replayTarget,
-        image,
-        expectedImageDigest: pin,
-      });
-    } catch {
-      throw new PreflightError(
-        `Could not verify local registry digest for ${image}.`,
-      );
+  const inspect = [
+    'image',
+    'inspect',
+    '--format',
+    '{{json .RepoDigests}}',
+    reference,
+  ];
+  if (!pin) await pull();
+  let local = await run('docker', inspect, 15_000);
+  if (pin && (local.exitCode !== 0 || local.failure)) {
+    await pull();
+    local = await run('docker', inspect, 15_000);
+  }
+  const entries = parseJson(local.stdout);
+  const digests = new Set<string>();
+  if (local.exitCode === 0 && !local.failure && Array.isArray(entries)) {
+    for (const entry of entries) {
+      if (typeof entry !== 'string') continue;
+      const match =
+        /^(?:node|docker\.io\/library\/node)@(sha256:[0-9a-f]{64})$/u.exec(
+          entry,
+        );
+      if (match?.[1]) digests.add(match[1]);
     }
   }
-  for (const { tag, sha } of Object.values(replayTarget.versions)) {
-    const ref = await required(
+  const digest = pin ?? (digests.size === 1 ? [...digests][0] : undefined);
+  if (!digest || !digests.has(digest))
+    throw new PreflightError(
+      `Could not verify local registry digest for ${reference}.`,
+    );
+  return `${name}@${digest}`;
+}
+
+async function verifyTag(
+  run: Command,
+  mirror: string,
+  tag: string,
+  sha: string,
+) {
+  const ref = `refs/tags/${tag}`;
+  const verify = [
+    '--git-dir',
+    mirror,
+    'rev-parse',
+    '--verify',
+    `${ref}^{commit}`,
+  ];
+  let result = await run('git', verify, 15_000);
+  if (result.exitCode !== 0 || result.failure) {
+    await required(
       run,
       'git',
-      ['--git-dir', mirror, 'rev-parse', `refs/tags/${tag}^{commit}`],
-      `date-fns cache is missing ${tag}; populate it with the historical replay first.`,
+      [
+        '--git-dir',
+        mirror,
+        'fetch',
+        '--no-tags',
+        '--depth=1',
+        replayTarget.repo,
+        `${ref}:${ref}`,
+      ],
+      `Cannot fetch missing date-fns tag ${tag}.`,
+      120_000,
     );
-    try {
-      verifySha(tag, ref, sha);
-    } catch {
-      throw new PreflightError(
-        `date-fns cache contains an unexpected commit for ${tag}.`,
-      );
-    }
+    result = await run('git', verify, 15_000);
   }
-  await checkOutputMount(run, scratch);
-  return { mirror, images };
+  if (result.exitCode !== 0 || result.failure)
+    throw new PreflightError(`Cannot read cached date-fns tag ${tag}.`);
+  try {
+    verifySha(tag, result.stdout.trim(), sha);
+  } catch {
+    throw new PreflightError(
+      `date-fns cache contains an unexpected commit for ${tag}.`,
+    );
+  }
 }
 
 const canaryText = 'greenwitness-output-ok';
-async function checkOutputMount(run: Command, scratch: string) {
+async function checkOutputMount(run: Command, scratch: string, image: string) {
   const output = mkdtempSync(join(scratch, 'canary-'));
   const name = `gw-night-${output.slice(-6)}-canary`;
   try {
@@ -214,7 +304,7 @@ async function checkOutputMount(run: Command, scratch: string) {
       'docker',
       [
         ...mountedArgs(name, output),
-        baseImage,
+        image,
         'node',
         '-e',
         `require('node:fs').writeFileSync('/out/report.json', '${canaryText}')`,
@@ -241,7 +331,11 @@ async function checkOutputMount(run: Command, scratch: string) {
   }
 }
 
-export async function discoverZones(run: Command, id: string) {
+export async function discoverZones(
+  run: Command,
+  id: string,
+  image = baseImage,
+) {
   const text = await required(
     run,
     'docker',
@@ -258,12 +352,12 @@ export async function discoverZones(run: Command, id: string) {
       '1000:1000',
       '--pull',
       'never',
-      baseImage,
+      image,
       'node',
       '-e',
       `console.log(JSON.stringify(Intl.supportedValuesOf('timeZone')))`,
     ],
-    'Could not enumerate time zones inside the historical Node image.',
+    'Could not enumerate time zones inside the pinned Node image.',
   );
   const zones = z.array(zoneSchema).min(1).max(1000).safeParse(parseJson(text));
   if (!zones.success || new Set(zones.data).size !== zones.data.length)
@@ -291,97 +385,194 @@ export async function predictionEvidence(run: Command, mirror: string) {
   return files;
 }
 
-export async function prepareImages(
+const installCommands: [string, string][] = [
+  ['package-lock.json', 'npm ci --ignore-scripts --no-audit --no-fund'],
+  [
+    'pnpm-lock.yaml',
+    'corepack pnpm install --frozen-lockfile --ignore-scripts',
+  ],
+  ['yarn.lock', 'corepack yarn install --frozen-lockfile --ignore-scripts'],
+];
+
+async function buildImage(
   run: Command,
-  bases: string[],
+  pair: Pair,
+  mirror: string,
+  scratch: string,
+  name: string,
+  files: string[],
+) {
+  const install = installCommands.find(([lock]) => files.includes(lock));
+  if (!install)
+    throw new PreflightError(
+      'No supported dependency lockfile at the pinned commit.',
+    );
+  const pin = `${pair.nodeImage}:${pair.sha}:c6`;
+  const inspect = [
+    'image',
+    'inspect',
+    '--format',
+    '{{.Id}} {{index .Config.Labels "greenwitness.night.input"}}',
+    name,
+  ];
+  const verifiedId = (text: string) => {
+    const [image, input] = text.trim().split(' ');
+    return input === pin ? digestSchema.safeParse(image).data : undefined;
+  };
+  const cached = await run('docker', inspect, 15_000);
+  if (cached.exitCode === 0 && !cached.failure) {
+    const image = verifiedId(cached.stdout);
+    if (image) return image;
+  }
+  const dir = mkdtempSync(join(scratch, 'build-'));
+  try {
+    writeFileSync(
+      join(dir, 'Dockerfile'),
+      `ARG BASE_IMAGE\nFROM \${BASE_IMAGE}\nADD --chown=node:node source.tar /home/node/replay/\nWORKDIR /home/node/replay\nRUN chown node:node /home/node/replay\nUSER node\nRUN ${install[1]} && test -x node_modules/.bin/vitest\n`,
+      { mode: 0o600 },
+    );
+    await required(
+      run,
+      'git',
+      [
+        '--git-dir',
+        mirror,
+        'archive',
+        '--format=tar',
+        '--output',
+        join(dir, 'source.tar'),
+        pair.sha,
+      ],
+      `Cannot archive cached ${pair.version}.`,
+      120_000,
+    );
+    await required(
+      run,
+      'docker',
+      [
+        'build',
+        '--pull=false',
+        '--build-arg',
+        `BASE_IMAGE=${pair.nodeImage}`,
+        '--label',
+        `greenwitness.night.input=${pin}`,
+        '--tag',
+        name,
+        dir,
+      ],
+      `Cannot build locked dependencies for ${pair.version} on ${pair.nodeImage}.`,
+      900_000,
+    );
+    const image = verifiedId(
+      await required(
+        run,
+        'docker',
+        inspect,
+        'Cannot inspect the built job image.',
+      ),
+    );
+    if (!image)
+      throw new PreflightError(
+        'Could not verify built image ID and input label.',
+      );
+    return image;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+export async function preparePair(
+  run: Command,
+  pair: Pair,
   mirror: string,
   scratch: string,
   id: string,
+  index: number,
   config: NightConfig,
-): Promise<Images> {
-  const images: Images = new Map();
-  for (const [index, base] of bases.entries()) {
-    const versionsForBase: Record<Version, string> = { buggy: '', fixed: '' };
-    for (const version of versions) {
-      const { tag, sha } = replayTarget.versions[version];
-      const name = `greenwitness-night:${id}-${index}-${version}`;
-      const inspect = [
-        'image',
-        'inspect',
-        '--format',
-        '{{.Id}} {{index .Config.Labels "greenwitness.night.input"}}',
-        name,
-      ];
-      const pin = `${base}:${sha}`;
-      const verifiedId = (text: string) => {
-        const [image, input] = text.trim().split(' ');
-        return input === pin ? digestSchema.safeParse(image).data : undefined;
-      };
-      const cached = await run('docker', inspect, 15_000);
-      let image =
-        cached.exitCode === 0 && !cached.failure
-          ? verifiedId(cached.stdout)
-          : undefined;
-      if (!image) {
-        const dir = mkdtempSync(join(scratch, 'build-'));
-        try {
-          writeFileSync(join(dir, 'Dockerfile'), installRecipe, {
-            mode: 0o600,
-          });
-          await required(
-            run,
-            'git',
-            [
-              '--git-dir',
-              mirror,
-              'archive',
-              '--format=tar',
-              '--output',
-              join(dir, 'source.tar'),
-              sha,
-            ],
-            `Cannot archive cached ${tag}.`,
-            120_000,
-          );
-          await required(
-            run,
-            'docker',
-            [
-              'build',
-              '--pull=false',
-              '--build-arg',
-              `BASE_IMAGE=${base}`,
-              '--label',
-              `greenwitness.night.input=${pin}`,
-              '--tag',
-              name,
-              dir,
-            ],
-            `Cannot build locked dependencies for ${tag} on ${base}. Check registry connectivity, image compatibility and disk space.`,
-            900_000,
-          );
-          image = verifiedId(
-            await required(
-              run,
-              'docker',
-              inspect,
-              'Cannot inspect the built job image.',
-            ),
-          );
-        } finally {
-          rmSync(dir, { recursive: true, force: true });
-        }
-      }
-      if (!image)
-        throw new PreflightError(
-          `Could not verify built image for ${tag} on ${base}.`,
-        );
-      versionsForBase[version] = image;
-      ensureDisk(scratch, config.minFreeGb);
-    }
-    images.set(base, versionsForBase);
+): Promise<PreparedImage> {
+  const files = (
+    await required(
+      run,
+      'git',
+      ['--git-dir', mirror, 'ls-tree', '--name-only', pair.sha],
+      'Cannot read pinned source inventory.',
+    )
+  ).split('\n');
+  const image = await buildImage(
+    run,
+    pair,
+    mirror,
+    scratch,
+    `greenwitness-night:${id}-${index}-${pair.version}`,
+    files,
+  );
+  const probeName = `gw-night-${id}-vitest-${index}`;
+  await run('docker', ['container', 'rm', '-f', probeName], 15_000);
+  const text = await required(
+    run,
+    'docker',
+    [
+      ...isolatedTestArgs(probeName),
+      image,
+      'node',
+      '-p',
+      "require('vitest/package.json').version",
+    ],
+    'Cannot detect the installed Vitest version.',
+  );
+  const major = Number.parseInt(text.split('.')[0] ?? '', 10);
+  if (!Number.isSafeInteger(major) || major < 0)
+    throw new PreflightError('Invalid installed Vitest version.');
+  let reason = '';
+  for (const command of reporterCommands(files, major)) {
+    const prepared = { id: image, command };
+    reason = await testCanary(run, pair, id, scratch, index, config, prepared);
+    if (!reason) return prepared;
   }
-  return images;
+  throw new PreflightError(`Vitest JSON canary failed: ${reason}`);
+}
+
+async function testCanary(
+  run: Command,
+  pair: Pair,
+  id: string,
+  scratch: string,
+  index: number,
+  config: NightConfig,
+  image: PreparedImage,
+) {
+  for (const kind of ['targeted', 'suite'] as const) {
+    const job: NightJob = {
+      id: -(index + 1),
+      attempts: 1,
+      stage: kind === 'targeted' ? 'A' : 'B',
+      version: pair.version,
+      tag: pair.version,
+      target: replayTarget.id,
+      kind,
+      environment: { tz: 'Etc/UTC', nodeImage: pair.nodeImage },
+      repeat: 0,
+      status: 'running',
+      result_path: null,
+      outcome: null,
+    };
+    await cleanupContainer(run, id, job, scratch);
+    const result = await executeJob(run, id, job, image, config, scratch);
+    if (
+      !result.files.some(
+        (file) => file.status === 'pass' || file.assertions.length,
+      )
+    ) {
+      const detail = [
+        ...result.diagnostics,
+        ...(result.container?.tail.slice(-2) ?? []),
+      ]
+        .join(' ')
+        .slice(0, 500);
+      return `${kind}: ${detail || 'no usable test results'}`;
+    }
+  }
+  return '';
 }
 
 export function containerName(id: string, job: NightJob) {
@@ -427,11 +618,10 @@ export async function executeJob(
   run: Command,
   id: string,
   job: NightJob,
-  images: Images,
+  image: PreparedImage | undefined,
   config: NightConfig,
   scratch: string,
 ): Promise<Outcome> {
-  const image = images.get(job.environment.nodeImage)?.[job.version];
   if (!image) return inconclusive('Prepared image unavailable.');
   const output = rawDirectory(scratch, job);
   const policy = config[job.kind];
@@ -453,13 +643,8 @@ export async function executeJob(
         '-e',
         'VITEST_MIN_THREADS=1',
         ...(job.environment.lang ? ['-e', `LANG=${job.environment.lang}`] : []),
-        image,
-        'npx',
-        '--no-install',
-        'vitest',
-        'run',
-        '--reporter=json',
-        '--outputFile=/out/report.json',
+        image.id,
+        ...image.command,
         ...(target ? [target] : []),
       ],
       policy.timeoutMs,

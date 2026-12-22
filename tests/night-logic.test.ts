@@ -185,19 +185,14 @@ it('allows a full permutation', () => {
 });
 
 it.each([
-  [1, 0, 0, 0, 'calls'],
-  [0, 10, 0, 0, 'tokens'],
-  [0, 0, 100, 0, 'wall-clock'],
-  [0, 0, 0, 1, 'unreported usage'],
-  [0, 0, 0, 0, undefined],
+  [1, 0, 'calls'],
+  [0, 10, 'tokens'],
+  [0, 0, undefined],
 ] as const)(
   'gates planner budgets at their exact limits',
-  (calls, tokens, elapsedMs, unknown, reason) => {
-    expect(
-      budgetReason(
-        { calls, tokens, elapsedMs, unknown },
-        { calls: 1, tokens: 10, wallMs: 100 },
-      ),
-    ).toBe(reason);
+  (calls, tokens, reason) => {
+    expect(budgetReason({ calls, tokens }, { calls: 1, tokens: 10 })).toBe(
+      reason,
+    );
   },
 );
