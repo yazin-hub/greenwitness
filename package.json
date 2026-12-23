@@ -22,6 +22,7 @@
     "greenwitness": "tsx src/runner/greenwitness.ts",
     "night": "node --import tsx src/night/cli.ts",
     "nightcrew": "node --import tsx src/runner/nightcrew-cli.ts",
+    "report": "node --import tsx src/reports/cli.ts",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc -p tsconfig.json",
     "format": "prettier --write .",

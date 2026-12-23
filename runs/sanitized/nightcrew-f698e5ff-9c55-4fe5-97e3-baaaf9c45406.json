@@ -1,0 +1,494 @@
+{
+  "id": "f698e5ff-9c55-4fe5-97e3-baaaf9c45406",
+  "dryRun": false,
+  "startedAt": "2026-12-23T09:32:45.645Z",
+  "reportedAt": "2026-12-23T09:37:22.075Z",
+  "status": "ready_for_human_merge",
+  "reason": "Both gates passed",
+  "issue": {
+    "key": "AaKQOoEpmRWTj3SxvmP9",
+    "rule": "typescript:S7737",
+    "file": "src/runner/replay.ts",
+    "line": 216,
+    "message": "Do not use an object literal as default for parameter `tools`."
+  },
+  "rounds": [
+    {
+      "commit": "761af8f2c624b9d5a962593b1165e405365ddd02",
+      "diff": "diff --git a/src/runner/replay.ts b/src/runner/replay.ts\nindex 6cf8b10..f8b96f4 100644\n--- a/src/runner/replay.ts\n+++ b/src/runner/replay.ts\n@@ -211,12 +211,13 @@ type Launch = (\n   options: SpawnSyncOptionsWithStringEncoding,\n ) => SpawnSyncReturns<string>;\n \n+function resolveExecutorTools() {\n+  return { git: gitExecutable(), docker: dockerExecutable() };\n+}\n+\n export function processExecutor(\n   home: string,\n-  tools: { git: string; docker: string; tar?: string } = {\n-    git: gitExecutable(),\n-    docker: dockerExecutable(),\n-  },\n+  tools: { git: string; docker: string; tar?: string } = resolveExecutorTools(),\n   launch: Launch = spawnSync,\n ): Execute {\n   return (tool, args, timeout) => {\n",
+      "tirion": {
+        "completed": true,
+        "sessionId": "sess_04d4c0f340373258",
+        "inputTokens": 72496,
+        "outputTokens": 606
+      },
+      "witness": {
+        "passed": true,
+        "checks": [
+          {
+            "script": "typecheck",
+            "passed": true,
+            "output": []
+          },
+          {
+            "script": "lint",
+            "passed": true,
+            "output": []
+          },
+          {
+            "script": "format:check",
+            "passed": true,
+            "output": []
+          }
+        ],
+        "matrix": [
+          {
+            "zone": "UTC",
+            "passed": 306,
+            "failed": 0,
+            "ok": true,
+            "output": []
+          },
+          {
+            "zone": "America/New_York",
+            "passed": 306,
+            "failed": 0,
+            "ok": true,
+            "output": []
+          },
+          {
+            "zone": "Asia/Kolkata",
+            "passed": 306,
+            "failed": 0,
+            "ok": true,
+            "output": []
+          },
+          {
+            "zone": "Pacific/Chatham",
+            "passed": 306,
+            "failed": 0,
+            "ok": true,
+            "output": []
+          }
+        ]
+      },
+      "published": {
+        "pr": 3,
+        "commit": "761af8f2c624b9d5a962593b1165e405365ddd02"
+      },
+      "gatekeeper": {
+        "outcome": "passed",
+        "pr": 3,
+        "commit": "761af8f2c624b9d5a962593b1165e405365ddd02",
+        "github": "success",
+        "sonar": "OK",
+        "output": [
+          "new_reliability_rating: OK (1 / 1)",
+          "new_security_rating: OK (1 / 1)",
+          "new_maintainability_rating: OK (1 / 1)",
+          "new_coverage: OK (66.7 / 80)",
+          "new_duplicated_lines_density: OK (0.0 / 3)",
+          "new_security_hotspots_reviewed: OK (100.0 / 100)"
+        ]
+      }
+    }
+  ],
+  "events": [
+    {
+      "id": "f698e5ff-9c55-4fe5-97e3-baaaf9c45406",
+      "step": "start",
+      "at": "2026-12-23T09:32:45.653Z",
+      "dryRun": false
+    },
+    {
+      "id": "f698e5ff-9c55-4fe5-97e3-baaaf9c45406",
+      "step": "scout",
+      "at": "2026-12-23T09:32:45.696Z",
+      "phase": "started"
+    },
+    {
+      "id": "f698e5ff-9c55-4fe5-97e3-baaaf9c45406",
+      "step": "scout",
+      "at": "2026-12-23T09:32:46.528Z",
+      "phase": "finished",
+      "status": "running",
+      "issue": {
+        "key": "AaKQOoEpmRWTj3SxvmP9",
+        "rule": "typescript:S7737",
+        "file": "src/runner/replay.ts",
+        "line": 216,
+        "message": "Do not use an object literal as default for parameter `tools`."
+      }
+    },
+    {
+      "id": "f698e5ff-9c55-4fe5-97e3-baaaf9c45406",
+      "step": "fix",
+      "at": "2026-12-23T09:32:46.536Z",
+      "phase": "started"
+    },
+    {
+      "id": "f698e5ff-9c55-4fe5-97e3-baaaf9c45406",
+      "step": "tirion",
+      "at": "2026-12-23T09:33:32.125Z",
+      "attempt": 1,
+      "completed": true,
+      "sessionId": "sess_04d4c0f340373258",
+      "inputTokens": 72496,
+      "outputTokens": 606,
+      "reused": false
+    },
+    {
+      "id": "f698e5ff-9c55-4fe5-97e3-baaaf9c45406",
+      "step": "fix",
+      "at": "2026-12-23T09:33:32.274Z",
+      "phase": "finished",
+      "status": "running",
+      "round": {
+        "commit": "761af8f2c624b9d5a962593b1165e405365ddd02",
+        "diff": "diff --git a/src/runner/replay.ts b/src/runner/replay.ts\nindex 6cf8b10..f8b96f4 100644\n--- a/src/runner/replay.ts\n+++ b/src/runner/replay.ts\n@@ -211,12 +211,13 @@ type Launch = (\n   options: SpawnSyncOptionsWithStringEncoding,\n ) => SpawnSyncReturns<string>;\n \n+function resolveExecutorTools() {\n+  return { git: gitExecutable(), docker: dockerExecutable() };\n+}\n+\n export function processExecutor(\n   home: string,\n-  tools: { git: string; docker: string; tar?: string } = {\n-    git: gitExecutable(),\n-    docker: dockerExecutable(),\n-  },\n+  tools: { git: string; docker: string; tar?: string } = resolveExecutorTools(),\n   launch: Launch = spawnSync,\n ): Execute {\n   return (tool, args, timeout) => {\n",
+        "tirion": {
+          "completed": true,
+          "sessionId": "sess_04d4c0f340373258",
+          "inputTokens": 72496,
+          "outputTokens": 606
+        }
+      }
+    },
+    {
+      "id": "f698e5ff-9c55-4fe5-97e3-baaaf9c45406",
+      "step": "witness",
+      "at": "2026-12-23T09:33:32.280Z",
+      "phase": "started"
+    },
+    {
+      "id": "f698e5ff-9c55-4fe5-97e3-baaaf9c45406",
+      "step": "witness",
+      "at": "2026-12-23T09:35:03.546Z",
+      "phase": "finished",
+      "status": "running",
+      "round": {
+        "commit": "761af8f2c624b9d5a962593b1165e405365ddd02",
+        "diff": "diff --git a/src/runner/replay.ts b/src/runner/replay.ts\nindex 6cf8b10..f8b96f4 100644\n--- a/src/runner/replay.ts\n+++ b/src/runner/replay.ts\n@@ -211,12 +211,13 @@ type Launch = (\n   options: SpawnSyncOptionsWithStringEncoding,\n ) => SpawnSyncReturns<string>;\n \n+function resolveExecutorTools() {\n+  return { git: gitExecutable(), docker: dockerExecutable() };\n+}\n+\n export function processExecutor(\n   home: string,\n-  tools: { git: string; docker: string; tar?: string } = {\n-    git: gitExecutable(),\n-    docker: dockerExecutable(),\n-  },\n+  tools: { git: string; docker: string; tar?: string } = resolveExecutorTools(),\n   launch: Launch = spawnSync,\n ): Execute {\n   return (tool, args, timeout) => {\n",
+        "tirion": {
+          "completed": true,
+          "sessionId": "sess_04d4c0f340373258",
+          "inputTokens": 72496,
+          "outputTokens": 606
+        },
+        "witness": {
+          "passed": true,
+          "checks": [
+            {
+              "script": "typecheck",
+              "passed": true,
+              "output": []
+            },
+            {
+              "script": "lint",
+              "passed": true,
+              "output": []
+            },
+            {
+              "script": "format:check",
+              "passed": true,
+              "output": []
+            }
+          ],
+          "matrix": [
+            {
+              "zone": "UTC",
+              "passed": 306,
+              "failed": 0,
+              "ok": true,
+              "output": []
+            },
+            {
+              "zone": "America/New_York",
+              "passed": 306,
+              "failed": 0,
+              "ok": true,
+              "output": []
+            },
+            {
+              "zone": "Asia/Kolkata",
+              "passed": 306,
+              "failed": 0,
+              "ok": true,
+              "output": []
+            },
+            {
+              "zone": "Pacific/Chatham",
+              "passed": 306,
+              "failed": 0,
+              "ok": true,
+              "output": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "f698e5ff-9c55-4fe5-97e3-baaaf9c45406",
+      "step": "publish",
+      "at": "2026-12-23T09:35:03.577Z",
+      "phase": "started"
+    },
+    {
+      "id": "f698e5ff-9c55-4fe5-97e3-baaaf9c45406",
+      "step": "publish",
+      "at": "2026-12-23T09:35:09.966Z",
+      "phase": "finished",
+      "status": "running",
+      "round": {
+        "commit": "761af8f2c624b9d5a962593b1165e405365ddd02",
+        "diff": "diff --git a/src/runner/replay.ts b/src/runner/replay.ts\nindex 6cf8b10..f8b96f4 100644\n--- a/src/runner/replay.ts\n+++ b/src/runner/replay.ts\n@@ -211,12 +211,13 @@ type Launch = (\n   options: SpawnSyncOptionsWithStringEncoding,\n ) => SpawnSyncReturns<string>;\n \n+function resolveExecutorTools() {\n+  return { git: gitExecutable(), docker: dockerExecutable() };\n+}\n+\n export function processExecutor(\n   home: string,\n-  tools: { git: string; docker: string; tar?: string } = {\n-    git: gitExecutable(),\n-    docker: dockerExecutable(),\n-  },\n+  tools: { git: string; docker: string; tar?: string } = resolveExecutorTools(),\n   launch: Launch = spawnSync,\n ): Execute {\n   return (tool, args, timeout) => {\n",
+        "tirion": {
+          "completed": true,
+          "sessionId": "sess_04d4c0f340373258",
+          "inputTokens": 72496,
+          "outputTokens": 606
+        },
+        "witness": {
+          "passed": true,
+          "checks": [
+            {
+              "script": "typecheck",
+              "passed": true,
+              "output": []
+            },
+            {
+              "script": "lint",
+              "passed": true,
+              "output": []
+            },
+            {
+              "script": "format:check",
+              "passed": true,
+              "output": []
+            }
+          ],
+          "matrix": [
+            {
+              "zone": "UTC",
+              "passed": 306,
+              "failed": 0,
+              "ok": true,
+              "output": []
+            },
+            {
+              "zone": "America/New_York",
+              "passed": 306,
+              "failed": 0,
+              "ok": true,
+              "output": []
+            },
+            {
+              "zone": "Asia/Kolkata",
+              "passed": 306,
+              "failed": 0,
+              "ok": true,
+              "output": []
+            },
+            {
+              "zone": "Pacific/Chatham",
+              "passed": 306,
+              "failed": 0,
+              "ok": true,
+              "output": []
+            }
+          ]
+        },
+        "published": {
+          "pr": 3,
+          "commit": "761af8f2c624b9d5a962593b1165e405365ddd02"
+        }
+      }
+    },
+    {
+      "id": "f698e5ff-9c55-4fe5-97e3-baaaf9c45406",
+      "step": "gatekeeper",
+      "at": "2026-12-23T09:35:09.973Z",
+      "phase": "started"
+    },
+    {
+      "id": "f698e5ff-9c55-4fe5-97e3-baaaf9c45406",
+      "step": "gatekeeper",
+      "at": "2026-12-23T09:37:22.044Z",
+      "phase": "finished",
+      "status": "ready_for_human_merge",
+      "reason": "Both gates passed",
+      "round": {
+        "commit": "761af8f2c624b9d5a962593b1165e405365ddd02",
+        "diff": "diff --git a/src/runner/replay.ts b/src/runner/replay.ts\nindex 6cf8b10..f8b96f4 100644\n--- a/src/runner/replay.ts\n+++ b/src/runner/replay.ts\n@@ -211,12 +211,13 @@ type Launch = (\n   options: SpawnSyncOptionsWithStringEncoding,\n ) => SpawnSyncReturns<string>;\n \n+function resolveExecutorTools() {\n+  return { git: gitExecutable(), docker: dockerExecutable() };\n+}\n+\n export function processExecutor(\n   home: string,\n-  tools: { git: string; docker: string; tar?: string } = {\n-    git: gitExecutable(),\n-    docker: dockerExecutable(),\n-  },\n+  tools: { git: string; docker: string; tar?: string } = resolveExecutorTools(),\n   launch: Launch = spawnSync,\n ): Execute {\n   return (tool, args, timeout) => {\n",
+        "tirion": {
+          "completed": true,
+          "sessionId": "sess_04d4c0f340373258",
+          "inputTokens": 72496,
+          "outputTokens": 606
+        },
+        "witness": {
+          "passed": true,
+          "checks": [
+            {
+              "script": "typecheck",
+              "passed": true,
+              "output": []
+            },
+            {
+              "script": "lint",
+              "passed": true,
+              "output": []
+            },
+            {
+              "script": "format:check",
+              "passed": true,
+              "output": []
+            }
+          ],
+          "matrix": [
+            {
+              "zone": "UTC",
+              "passed": 306,
+              "failed": 0,
+              "ok": true,
+              "output": []
+            },
+            {
+              "zone": "America/New_York",
+              "passed": 306,
+              "failed": 0,
+              "ok": true,
+              "output": []
+            },
+            {
+              "zone": "Asia/Kolkata",
+              "passed": 306,
+              "failed": 0,
+              "ok": true,
+              "output": []
+            },
+            {
+              "zone": "Pacific/Chatham",
+              "passed": 306,
+              "failed": 0,
+              "ok": true,
+              "output": []
+            }
+          ]
+        },
+        "published": {
+          "pr": 3,
+          "commit": "761af8f2c624b9d5a962593b1165e405365ddd02"
+        },
+        "gatekeeper": {
+          "outcome": "passed",
+          "pr": 3,
+          "commit": "761af8f2c624b9d5a962593b1165e405365ddd02",
+          "github": "success",
+          "sonar": "OK",
+          "output": [
+            "new_reliability_rating: OK (1 / 1)",
+            "new_security_rating: OK (1 / 1)",
+            "new_maintainability_rating: OK (1 / 1)",
+            "new_coverage: OK (66.7 / 80)",
+            "new_duplicated_lines_density: OK (0.0 / 3)",
+            "new_security_hotspots_reviewed: OK (100.0 / 100)"
+          ]
+        }
+      }
+    },
+    {
+      "id": "f698e5ff-9c55-4fe5-97e3-baaaf9c45406",
+      "step": "report",
+      "at": "2026-12-23T09:37:22.059Z",
+      "phase": "started"
+    },
+    {
+      "id": "f698e5ff-9c55-4fe5-97e3-baaaf9c45406",
+      "step": "report",
+      "at": "2026-12-23T09:37:22.061Z",
+      "phase": "finished",
+      "status": "ready_for_human_merge",
+      "reason": "Both gates passed",
+      "round": {
+        "commit": "761af8f2c624b9d5a962593b1165e405365ddd02",
+        "diff": "diff --git a/src/runner/replay.ts b/src/runner/replay.ts\nindex 6cf8b10..f8b96f4 100644\n--- a/src/runner/replay.ts\n+++ b/src/runner/replay.ts\n@@ -211,12 +211,13 @@ type Launch = (\n   options: SpawnSyncOptionsWithStringEncoding,\n ) => SpawnSyncReturns<string>;\n \n+function resolveExecutorTools() {\n+  return { git: gitExecutable(), docker: dockerExecutable() };\n+}\n+\n export function processExecutor(\n   home: string,\n-  tools: { git: string; docker: string; tar?: string } = {\n-    git: gitExecutable(),\n-    docker: dockerExecutable(),\n-  },\n+  tools: { git: string; docker: string; tar?: string } = resolveExecutorTools(),\n   launch: Launch = spawnSync,\n ): Execute {\n   return (tool, args, timeout) => {\n",
+        "tirion": {
+          "completed": true,
+          "sessionId": "sess_04d4c0f340373258",
+          "inputTokens": 72496,
+          "outputTokens": 606
+        },
+        "witness": {
+          "passed": true,
+          "checks": [
+            {
+              "script": "typecheck",
+              "passed": true,
+              "output": []
+            },
+            {
+              "script": "lint",
+              "passed": true,
+              "output": []
+            },
+            {
+              "script": "format:check",
+              "passed": true,
+              "output": []
+            }
+          ],
+          "matrix": [
+            {
+              "zone": "UTC",
+              "passed": 306,
+              "failed": 0,
+              "ok": true,
+              "output": []
+            },
+            {
+              "zone": "America/New_York",
+              "passed": 306,
+              "failed": 0,
+              "ok": true,
+              "output": []
+            },
+            {
+              "zone": "Asia/Kolkata",
+              "passed": 306,
+              "failed": 0,
+              "ok": true,
+              "output": []
+            },
+            {
+              "zone": "Pacific/Chatham",
+              "passed": 306,
+              "failed": 0,
+              "ok": true,
+              "output": []
+            }
+          ]
+        },
+        "published": {
+          "pr": 3,
+          "commit": "761af8f2c624b9d5a962593b1165e405365ddd02"
+        },
+        "gatekeeper": {
+          "outcome": "passed",
+          "pr": 3,
+          "commit": "761af8f2c624b9d5a962593b1165e405365ddd02",
+          "github": "success",
+          "sonar": "OK",
+          "output": [
+            "new_reliability_rating: OK (1 / 1)",
+            "new_security_rating: OK (1 / 1)",
+            "new_maintainability_rating: OK (1 / 1)",
+            "new_coverage: OK (66.7 / 80)",
+            "new_duplicated_lines_density: OK (0.0 / 3)",
+            "new_security_hotspots_reviewed: OK (100.0 / 100)"
+          ]
+        }
+      }
+    }
+  ]
+}

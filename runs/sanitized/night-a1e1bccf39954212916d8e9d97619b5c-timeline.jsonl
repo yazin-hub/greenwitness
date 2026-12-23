@@ -1,0 +1,19 @@
+{"seq":159,"at":"2026-12-22T20:33:42.725Z","kind":"heartbeat","data":{"counts":{"queued":0,"running":0,"done":0,"failed":0,"quarantined":0,"interrupted":0,"not_run":0}}}
+{"seq":160,"at":"2026-12-22T20:33:54.236Z","kind":"workload_planned","data":{"zones":428,"jobs":10272,"pairs":[{"version":"v3.3.0","nodeImage":"node:20.11.0-bookworm-slim@sha256:ecc9a2581f8588014a49a523a9ed146d27963f6d988d11bd16bbdcb3598f5f98"},{"version":"v3.3.1","nodeImage":"node:20.11.0-bookworm-slim@sha256:ecc9a2581f8588014a49a523a9ed146d27963f6d988d11bd16bbdcb3598f5f98"},{"version":"v3.3.0","nodeImage":"node:18.19.0-bookworm-slim@sha256:65c9f6b58ed29b7ad9f232cadd3f393adde239c6099e46279207454c8454fb81"},{"version":"v3.3.0","nodeImage":"node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e"},{"version":"v3.3.1","nodeImage":"node:18.19.0-bookworm-slim@sha256:65c9f6b58ed29b7ad9f232cadd3f393adde239c6099e46279207454c8454fb81"},{"version":"v3.3.1","nodeImage":"node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e"},{"version":"v3.6.0","nodeImage":"node:20.11.0-bookworm-slim@sha256:ecc9a2581f8588014a49a523a9ed146d27963f6d988d11bd16bbdcb3598f5f98"},{"version":"v3.6.0","nodeImage":"node:18.19.0-bookworm-slim@sha256:65c9f6b58ed29b7ad9f232cadd3f393adde239c6099e46279207454c8454fb81"},{"version":"v3.6.0","nodeImage":"node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e"},{"version":"v3.0.0","nodeImage":"node:20.11.0-bookworm-slim@sha256:ecc9a2581f8588014a49a523a9ed146d27963f6d988d11bd16bbdcb3598f5f98"},{"version":"v3.0.0","nodeImage":"node:18.19.0-bookworm-slim@sha256:65c9f6b58ed29b7ad9f232cadd3f393adde239c6099e46279207454c8454fb81"},{"version":"v3.0.0","nodeImage":"node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e"}]}}
+{"seq":161,"at":"2026-12-22T20:33:54.337Z","kind":"planner_start","data":{"phase":"prediction"}}
+{"seq":162,"at":"2026-12-22T20:34:39.496Z","kind":"prediction","data":{"status":"accepted","inputTokens":8208}}
+{"seq":163,"at":"2026-12-22T20:35:06.387Z","kind":"pair_preflight","data":{"status":"supported"}}
+{"seq":164,"at":"2026-12-22T20:35:30.568Z","kind":"pair_preflight","data":{"status":"supported"}}
+{"seq":165,"at":"2026-12-22T20:35:52.793Z","kind":"pair_preflight","data":{"status":"supported"}}
+{"seq":166,"at":"2026-12-22T20:36:19.031Z","kind":"pair_preflight","data":{"status":"supported"}}
+{"seq":167,"at":"2026-12-22T20:36:38.444Z","kind":"pair_preflight","data":{"status":"supported"}}
+{"seq":168,"at":"2026-12-22T20:37:05.650Z","kind":"pair_preflight","data":{"status":"supported"}}
+{"seq":169,"at":"2026-12-22T20:37:10.344Z","kind":"pair_preflight","data":{"status":"supported"}}
+{"seq":170,"at":"2026-12-22T20:37:16.531Z","kind":"pair_preflight","data":{"status":"supported"}}
+{"seq":171,"at":"2026-12-22T20:37:32.776Z","kind":"pair_preflight","data":{"status":"supported"}}
+{"seq":172,"at":"2026-12-22T20:37:49.772Z","kind":"pair_preflight","data":{"status":"supported"}}
+{"seq":173,"at":"2026-12-22T20:38:10.342Z","kind":"pair_preflight","data":{"status":"supported"}}
+{"seq":174,"at":"2026-12-22T20:38:40.484Z","kind":"pair_preflight","data":{"status":"supported"}}
+{"seq":175,"at":"2026-12-22T20:38:40.497Z","kind":"disk_pause","data":{"reason":"Insufficient free disk: 2.85 GiB; need 3 GiB."}}
+{"seq":176,"at":"2026-12-22T20:38:42.731Z","kind":"heartbeat","data":{"counts":{"queued":10272,"running":0,"done":0,"failed":0,"quarantined":0,"interrupted":0,"not_run":0}}}
+{"seq":177,"at":"2026-12-22T20:43:40.615Z","kind":"night_end","data":{"status":"disk_low","reason":"Free disk remained below the threshold after a pause. Insufficient free disk: 2.87 GiB; need 3 GiB."}}
