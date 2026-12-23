@@ -1,0 +1,83 @@
+{
+  "id": "2a2e616f-48ce-4880-9d05-49e131366ac3",
+  "dryRun": true,
+  "startedAt": "2026-12-23T07:48:00.941Z",
+  "reportedAt": "2026-12-23T07:48:35.417Z",
+  "status": "needs_human",
+  "reason": "Tirion did not complete",
+  "issue": {
+    "key": "AaKQOoEpmRWTj3SxvmP9",
+    "rule": "typescript:S7737",
+    "file": "src/runner/replay.ts",
+    "line": 216,
+    "message": "Do not use an object literal as default for parameter `tools`."
+  },
+  "rounds": [],
+  "events": [
+    {
+      "id": "2a2e616f-48ce-4880-9d05-49e131366ac3",
+      "step": "start",
+      "at": "2026-12-23T07:48:00.947Z",
+      "dryRun": true
+    },
+    {
+      "id": "2a2e616f-48ce-4880-9d05-49e131366ac3",
+      "step": "scout",
+      "at": "2026-12-23T07:48:00.979Z",
+      "phase": "started"
+    },
+    {
+      "id": "2a2e616f-48ce-4880-9d05-49e131366ac3",
+      "step": "scout",
+      "at": "2026-12-23T07:48:01.978Z",
+      "phase": "finished",
+      "status": "running",
+      "issue": {
+        "key": "AaKQOoEpmRWTj3SxvmP9",
+        "rule": "typescript:S7737",
+        "file": "src/runner/replay.ts",
+        "line": 216,
+        "message": "Do not use an object literal as default for parameter `tools`."
+      }
+    },
+    {
+      "id": "2a2e616f-48ce-4880-9d05-49e131366ac3",
+      "step": "fix",
+      "at": "2026-12-23T07:48:01.984Z",
+      "phase": "started"
+    },
+    {
+      "id": "2a2e616f-48ce-4880-9d05-49e131366ac3",
+      "step": "tirion",
+      "at": "2026-12-23T07:48:35.393Z",
+      "attempt": 1,
+      "completed": false,
+      "sessionId": null,
+      "inputTokens": null,
+      "outputTokens": null,
+      "reused": false
+    },
+    {
+      "id": "2a2e616f-48ce-4880-9d05-49e131366ac3",
+      "step": "fix",
+      "at": "2026-12-23T07:48:35.396Z",
+      "phase": "finished",
+      "status": "needs_human",
+      "reason": "Tirion did not complete"
+    },
+    {
+      "id": "2a2e616f-48ce-4880-9d05-49e131366ac3",
+      "step": "report",
+      "at": "2026-12-23T07:48:35.406Z",
+      "phase": "started"
+    },
+    {
+      "id": "2a2e616f-48ce-4880-9d05-49e131366ac3",
+      "step": "report",
+      "at": "2026-12-23T07:48:35.409Z",
+      "phase": "finished",
+      "status": "needs_human",
+      "reason": "Tirion did not complete"
+    }
+  ]
+}

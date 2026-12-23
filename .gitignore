@@ -32,4 +32,5 @@ checkpoints/
 !/runs/sanitized/*.log
 !/runs/sanitized/*.jsonl
 !/runs/sanitized/night-*-summary.json
+!/runs/sanitized/nightcrew-*.json
 Icon?

@@ -9,6 +9,8 @@ import {
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { byCodeUnit } from '../night/logic.js';
+import { gitExecutable } from '../runner/toolchain.js';
 import {
   buildReport,
   redact,
@@ -19,8 +21,14 @@ import { headline, renderHtml, renderMarkdown } from './render.js';
 import { evidenceFiles, type Evidence } from './report-story.js';
 
 function mergedPrs(root: string) {
+  let executable: string;
+  try {
+    executable = gitExecutable();
+  } catch {
+    return [];
+  }
   const history = spawnSync(
-    'git',
+    executable,
     ['log', '--format=%s', '--branches', 'HEAD'],
     {
       cwd: root,
@@ -81,7 +89,7 @@ const list = (path: string) =>
     readdirSync(path, { withFileTypes: true })
       .filter((entry) => entry.isFile())
       .map(({ name }) => name)
-      .sort(),
+      .sort(byCodeUnit),
   );
 
 function loadNight(runs: string, id: string): NightInput {

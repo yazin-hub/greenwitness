@@ -1,3 +1,4 @@
+import { byCodeUnit } from '../night/logic.js';
 import { redactReplayText } from '../runner/replay-target.js';
 
 export const versions = ['v3.3.0', 'v3.3.1'] as const;
@@ -26,7 +27,7 @@ export const stamp = (value: unknown) => {
 };
 const strings = (value: unknown) =>
   rows(value).flatMap((entry) => text(entry) ?? []);
-const unique = (values: string[]) => [...new Set(values)].sort();
+const unique = (values: string[]) => [...new Set(values)].sort(byCodeUnit);
 
 export function redact(value: unknown, homes: readonly string[]): unknown {
   if (typeof value === 'string')
