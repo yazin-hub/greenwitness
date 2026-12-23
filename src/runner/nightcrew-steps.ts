@@ -121,11 +121,14 @@ const receiptSchema = z.object({
   sessionId: z.string().nullable(),
   inputTokens: count.nullable(),
   outputTokens: count.nullable(),
+  exitClassification: z.string().max(300).optional(),
+  error: z.string().max(300).optional(),
 });
 const candidate = z.object({ commit: sha, diff: z.string() });
 const editJournal = z.object({
   base: sha,
   receipt: receiptSchema.optional(),
+  finalText: z.string().max(300).optional(),
   candidate: candidate.optional(),
 });
 const prSchema = z.array(
@@ -384,10 +387,22 @@ export function crewSteps(options: CrewRuntime) {
         parent,
         data: { issue: selected, feedback: previous?.feedback },
       });
+      const { exitClassification, error, finalText, ...receipt } = result;
+      const excerpt = (text: string | undefined) =>
+        text === undefined ? undefined : sanitize(text).slice(0, 300);
       record.receipt = {
-        ...result,
-        sessionId: result.sessionId && sanitize(result.sessionId),
+        ...receipt,
+        sessionId: receipt.sessionId && sanitize(receipt.sessionId),
+        ...(!receipt.completed
+          ? {
+              exitClassification: excerpt(exitClassification),
+              error: excerpt(error),
+            }
+          : {}),
       };
+      // Keep the excerpt across interruption so a no-op can still be diagnosed on resume.
+      if (receipt.completed && finalText !== undefined)
+        record.finalText = excerpt(finalText);
       saveCrewJson(path, record);
     }
     event('tirion', { attempt, ...record.receipt, reused: resumed });
@@ -403,7 +418,18 @@ export function crewSteps(options: CrewRuntime) {
         '--no-textconv',
         '--no-color',
       ];
-      const diff = await git('diff', ...diffFlags, baseline, '--');
+      const changes = await git('diff', ...diffFlags, base, '--');
+      if (changes === '') {
+        event('tirion_no_change', {
+          attempt,
+          finalText: record.finalText ?? null,
+        });
+        throw new CrewError('Tirion made no change');
+      }
+      const diff =
+        base === baseline
+          ? changes
+          : await git('diff', ...diffFlags, baseline, '--');
       const stats = await git(
         'diff',
         ...diffFlags,
@@ -432,11 +458,16 @@ export function crewSteps(options: CrewRuntime) {
         ).trim(),
       );
       record.candidate = { commit, diff: sanitize(diff) };
+      delete record.finalText;
       saveCrewJson(path, record);
     }
     if ((await head()) === base)
       await git('update-ref', 'HEAD', record.candidate.commit, base);
-    return { ...record.candidate, tirion: record.receipt };
+    const { completed, sessionId, inputTokens, outputTokens } = record.receipt;
+    return {
+      ...record.candidate,
+      tirion: { completed, sessionId, inputTokens, outputTokens },
+    };
   }
 
   async function witness(commit: string) {

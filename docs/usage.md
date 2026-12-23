@@ -123,7 +123,7 @@ npm run nightcrew -- --dry-run
 npm run nightcrew -- --resume <run-id>
 ```
 
-Night Crew selects one public SonarQube Cloud code smell on `main` and edits a fresh clone under `~/.greenwitness/nightcrew/`. It needs an installed and authenticated headless Tirion on a host that supports Omega's local shell confinement. Publishing also needs a GitHub CLI login with permission to push a branch and open a PR. GitHub credentials are not passed to Tirion.
+Night Crew selects one public SonarQube Cloud code smell on `main` and edits a fresh clone under `~/.greenwitness/nightcrew/`. It needs an installed and authenticated headless Tirion on a host that supports Omega's local shell confinement. Publishing also needs a GitHub CLI login with permission to push a branch and open a PR. GitHub credentials are not passed to Tirion. Tirion may write its own state and lock files in `~/.tirion` and `~/Library/Application Support/Tirion/runtime`.
 
 Gate 1 runs typecheck, lint, formatting and the full Vitest suite in UTC, America/New_York, Asia/Kolkata and Pacific/Chatham. A dry run stops there without pushing. A publishing run waits up to 20 minutes for both the exact commit's GitHub SonarQube check and the PR's SonarQube Cloud quality gate. A gate failure can trigger one revision; a timeout needs human attention. The crew never merges.
 

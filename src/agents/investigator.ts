@@ -87,6 +87,8 @@ const resultEnvelope = z.object({
     .optional()
     .catch(undefined),
   exit_code: z.number().int().optional().catch(undefined),
+  exit_classification: z.string().optional().catch(undefined),
+  error: z.string().optional().catch(undefined),
   final_text: z.string().optional().catch(undefined),
   session_id: z.string().optional().catch(undefined),
   usage: z

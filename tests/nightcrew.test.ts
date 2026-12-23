@@ -62,6 +62,8 @@ function harness(
       'fail_once' | 'fail_twice' | 'timeout' | 'wrong_commit' | 'github_failed';
     zone?: 'fail_once' | 'zero_twice' | 'bad_json';
     stat?: string;
+    empty?: 'first' | 'revision';
+    envelope?: (home: string) => unknown;
     issues?: (typeof issue)[];
     beforePrResponse?: (directory: string) => Promise<void>;
     beforeUpdate?: (directory: string) => Promise<void>;
@@ -83,7 +85,10 @@ function harness(
       if (config.headChanged) head = 'd'.repeat(40);
       return mockResult(
         input,
-        config.agentFailed ? { ...tirionResult, exit_code: 1 } : tirionResult,
+        config.envelope?.(join(root, 'home')) ??
+          (config.agentFailed
+            ? { ...tirionResult, exit_code: 1 }
+            : tirionResult),
       );
     });
   const command = vi.fn<CrewCommand>(async (program, args, options) => {
@@ -92,9 +97,12 @@ function harness(
       if (args.includes('rev-parse')) return ok(head);
       if (args.includes('diff'))
         return ok(
-          args.includes('--numstat')
-            ? (config.stat ?? `1\t1\t${file}\0`)
-            : diff,
+          (config.empty === 'first' && editCalls === 1) ||
+            (config.empty === 'revision' && args.includes(first))
+            ? ''
+            : args.includes('--numstat')
+              ? (config.stat ?? `1\t1\t${file}\0`)
+              : diff,
         );
       if (args.includes('write-tree')) return ok('e'.repeat(40));
       if (args.includes('commit-tree'))
@@ -453,6 +461,88 @@ it.each([
     const { options, agent } = harness(config);
     expect(await runNightCrew(options)).toMatchObject({ status, reason });
     expect(agent).toHaveBeenCalledOnce();
+  },
+);
+
+it('adds exactly the two Tirion writable paths and keeps the existing sandbox constraints', async () => {
+  const { options, agent } = harness();
+  agent.mockImplementation(async function (this: LocalSandbox, input) {
+    expect(this).toHaveProperty('policy.extraWritablePaths', [
+      join(options.home, '.tirion'),
+      join(options.home, 'Library', 'Application Support', 'Tirion', 'runtime'),
+    ]);
+    expect(this).toHaveProperty('policy.confineShell', 'required');
+    const args = input.args ?? [];
+    expect(args[args.indexOf('--prompt-permission-mode') + 1]).toBe(
+      'fail-on-ask',
+    );
+    expect(args[args.indexOf('--deny-tool') + 1]).toBe('shell');
+    return mockResult(input);
+  });
+  const report = await runNightCrew({ ...options, dryRun: true });
+  expect(report.rounds[0]?.witness?.passed).toBe(true);
+});
+
+it('retains only sanitized, bounded failure diagnostics in the Tirion receipt and log', async () => {
+  const { options, agent } = harness();
+  agent.mockImplementation(async (input) =>
+    mockResult(input, {
+      ...tirionResult,
+      exit_code: 1,
+      exit_classification: 'write_failed',
+      error: `Operation not permitted: ${options.home}/.tirion TOKEN=ghp_very_fake_secret ${'x'.repeat(350)}`,
+    }),
+  );
+  const report = await runNightCrew(options);
+  expect(report.reason).toBe('Tirion did not complete');
+  const record = readFileSync(
+    join(options.home, '.greenwitness', 'nightcrew', report.id, 'edit-1.json'),
+    'utf8',
+  );
+  const prefix = 'Operation not permitted: [path]/.tirion TOKEN=[redacted] ';
+  const error = prefix.padEnd(300, 'x');
+  const diagnostics = {
+    completed: false,
+    exitClassification: 'write_failed',
+    error,
+  };
+  expect(JSON.parse(record)).toMatchObject({ receipt: diagnostics });
+  expect(report.events).toContainEqual(
+    expect.objectContaining({ step: 'tirion', ...diagnostics }),
+  );
+  expect(record).not.toContain(options.home);
+  expect(record).not.toContain('ghp_very_fake_secret');
+});
+
+it.each(['first', 'revision'] as const)(
+  'reports a completed %s call with no edits as a no-op',
+  async (empty) => {
+    const { options, command } = harness({
+      empty,
+      ...(empty === 'revision' ? { zone: 'fail_once' } : {}),
+      envelope: (home) => ({
+        ...tirionResult,
+        final_text: `Patch not applied at ${home} TOKEN=ghp_very_fake_secret ${'x'.repeat(310)}`,
+      }),
+    });
+    const report = await runNightCrew(options);
+    expect(report).toMatchObject({
+      status: 'needs_human',
+      reason: 'Tirion made no change',
+    });
+    expect(report.events).toContainEqual(
+      expect.objectContaining({
+        step: 'tirion_no_change',
+        attempt: empty === 'first' ? 1 : 2,
+        finalText: 'Patch not applied at [path] TOKEN=[redacted] '.padEnd(
+          300,
+          'x',
+        ),
+      }),
+    );
+    expect(
+      command.mock.calls.filter(([, args]) => args.includes('commit-tree')),
+    ).toHaveLength(empty === 'first' ? 0 : 1);
   },
 );
 

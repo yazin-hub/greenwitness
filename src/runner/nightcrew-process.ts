@@ -76,6 +76,10 @@ export async function crewAgent(options: {
     timeoutMs,
     inheritEnv: false,
     confineShell: 'required',
+    extraWritablePaths: [
+      join(home, '.tirion'),
+      join(home, 'Library', 'Application Support', 'Tirion', 'runtime'),
+    ],
     antiLeak: {
       readOnlyPaths: ['repo/.git', gitDir],
       forbiddenPaths: [
@@ -134,6 +138,9 @@ export async function crewAgent(options: {
       sessionId: result?.session_id ?? null,
       inputTokens: result?.usage?.session?.input_tokens ?? null,
       outputTokens: result?.usage?.session?.output_tokens ?? null,
+      exitClassification: result?.exit_classification,
+      error: result?.error,
+      finalText: result?.final_text,
     };
   } finally {
     supervisor.dispose();
