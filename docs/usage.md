@@ -115,6 +115,20 @@ To rerun only the Verifier on a completed Phase 7 run's latest saved patch, use 
 
 Defaults are 4 Tirion calls, 400,000 reported input tokens, and 45 minutes of elapsed wall time (including between interruption and resume). Set `GREENWITNESS_MAX_TIRION_CALLS`, `GREENWITNESS_MAX_INPUT_TOKENS`, or `GREENWITNESS_MAX_WALL_MINUTES` before starting a new run. Calls are gated before launch; token usage is only known after the child reports it, so one call can take the run over the limit. Budget stops print `budget_exceeded` and a reason. Agent and verifier evidence is stored in `.local/experiments.sqlite` by default; sanitized JSON and candidate `.patch` files are written to `runs/sanitized/`. Review both before sharing.
 
+## Two-Gate Night Crew
+
+```sh
+npm run nightcrew
+npm run nightcrew -- --dry-run
+npm run nightcrew -- --resume <run-id>
+```
+
+Night Crew selects one public SonarQube Cloud code smell on `main` and edits a fresh clone under `~/.greenwitness/nightcrew/`. It needs an installed and authenticated headless Tirion on a host that supports Omega's local shell confinement. Publishing also needs a GitHub CLI login with permission to push a branch and open a PR. GitHub credentials are not passed to Tirion.
+
+Gate 1 runs typecheck, lint, formatting and the full Vitest suite in UTC, America/New_York, Asia/Kolkata and Pacific/Chatham. A dry run stops there without pushing. A publishing run waits up to 20 minutes for both the exact commit's GitHub SonarQube check and the PR's SonarQube Cloud quality gate. A gate failure can trigger one revision; a timeout needs human attention. The crew never merges.
+
+The run ID is printed at startup. Resume uses the original dry-run setting and the same 90-minute deadline. If a Tirion call was reserved but has no durable completion receipt, the crew stops rather than running it twice. Sanitized `.json` and `.jsonl` evidence goes to `runs/sanitized/`.
+
 ## GitHub Actions and SonarQube Cloud
 
 [Build](../.github/workflows/build.yml) runs on pushes to `main`, PRs targeting `main`, and manual dispatches. The build job uses npm caching and runs the checks above on `ubuntu-latest` with only repository read permission. It uploads a single LCOV file for one day. The scan job downloads that exact artifact from the same workflow run and does not install npm dependencies or run project scripts.
