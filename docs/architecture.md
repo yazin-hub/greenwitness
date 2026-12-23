@@ -2,18 +2,18 @@
 
 `src/index.ts` loads configuration, initializes the SQLite schema, closes the connection, and exits. Startup does not create experiment rows, call external services, or require Docker or credentials.
 
-| Module              | Responsibility                                                                             |
-| ------------------- | ------------------------------------------------------------------------------------------ |
-| `src/config/`       | Read and validate the local application environment without logging values.                |
-| `src/experiments/`  | Experiment record model, independent of orchestration and transport.                       |
-| `src/storage/`      | Local SQLite persistence via Node's built-in driver.                                       |
-| `src/agents/`       | Tirion Investigator and Engineer, candidate patch validation, and deterministic Verifier.  |
-| `src/runner/`       | Repository investigation, historical Docker replay, and the checkpointed Phase 7 workflow. |
-| `src/night/`        | Night runner preflight, planner, worker supervision, job execution, and artifact export.   |
-| `src/integrations/` | Placeholder for adapters.                                                                  |
-| `src/reports/`      | Placeholder; evidence is exported by the runners.                                          |
-| `tests/`            | Tests for configuration, storage, workflows, replay, and the night runner.                 |
-| `runs/`             | Local run artifacts and reviewed historical evidence.                                      |
+| Module              | Responsibility                                                                                  |
+| ------------------- | ----------------------------------------------------------------------------------------------- |
+| `src/config/`       | Read and validate the local application environment without logging values.                     |
+| `src/experiments/`  | Experiment record model, independent of orchestration and transport.                            |
+| `src/storage/`      | Local SQLite persistence via Node's built-in driver.                                            |
+| `src/agents/`       | Tirion Investigator and Engineer, candidate patch validation, and deterministic Verifier.       |
+| `src/runner/`       | Repository investigation, Docker replay, and the checkpointed Phase 7 and Night Crew workflows. |
+| `src/night/`        | Night runner preflight, planner, worker supervision, job execution, and artifact export.        |
+| `src/integrations/` | Placeholder for adapters.                                                                       |
+| `src/reports/`      | Placeholder; evidence is exported by the runners.                                               |
+| `tests/`            | Tests for configuration, storage, workflows, replay, and the night runner.                      |
+| `runs/`             | Local run artifacts and reviewed historical evidence.                                           |
 
 ## Phase 5A: deterministic Omega investigation
 
@@ -25,7 +25,11 @@
 
 ## Phase 7: checkpointed historical replay and CI check verification
 
-The [Omega workflow](../src/runner/phase7-workflow.ts) checks the Tirion Investigator's proposed zones with Docker replay. Without a reproduced blind spot, it skips the Engineer and Verifier. With a reproduction, the Tirion Engineer proposes a bounded CI check, and the deterministic Verifier evaluates A (buggy without the patch), B (buggy with the patch), and C (fixed with the patch). Only the first verifier rejection can route to a revision and reverification. Omega checkpoints the workflow to SQLite; GreenWitness separately stores agent and verifier evidence. SonarQube Cloud gates eligible GitHub Actions runs on GreenWitness's own code, separately from the agent workflow.
+The [Omega workflow](../src/runner/phase7-workflow.ts) checks the Tirion Investigator's proposed zones with Docker replay. Without a reproduced blind spot, it skips the Engineer and Verifier. With a reproduction, the Tirion Engineer proposes a bounded CI check, and the deterministic Verifier evaluates A (buggy without the patch), B (buggy with the patch), and C (fixed with the patch). Only the first verifier rejection can route to a revision and reverification. Omega checkpoints the workflow to SQLite; GreenWitness separately stores agent and verifier evidence. Phase 7 verifies a CI check, not a library fix.
+
+## Night Crew: checkpointed SonarQube fixes
+
+In the [Night Crew workflow](../src/runner/nightcrew-workflow.ts), SonarQube supplies a code issue and Tirion makes the fix. Omega checkpoints the workflow. Local checks include tests in 4 time zones before the crew opens a PR. The PR must pass the SonarQube gate before a human merges it. A failed gate can trigger one revision across the workflow; a timeout needs human attention. The crew never merges.
 
 ## Night runner: queued replay and planner supervision
 
