@@ -8,6 +8,8 @@ package-lock.json
 untitled folder/
 runs/*
 !runs/README.md
+# The report and compact evidence are generated, not checked by Prettier.
+runs/report/
 !runs/sanitized/
 runs/sanitized/*
 !runs/sanitized/README.md

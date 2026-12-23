@@ -22,9 +22,14 @@ checkpoints/
 .tirion/
 /runs/*
 !/runs/README.md
+!/runs/report/
+/runs/report/*
+!/runs/report/index.html
+!/runs/report/morning-report.md
 !/runs/sanitized/
 /runs/sanitized/*
 !/runs/sanitized/README.md
 !/runs/sanitized/*.log
 !/runs/sanitized/*.jsonl
+!/runs/sanitized/night-*-summary.json
 Icon?
