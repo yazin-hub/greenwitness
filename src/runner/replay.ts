@@ -211,12 +211,13 @@ type Launch = (
   options: SpawnSyncOptionsWithStringEncoding,
 ) => SpawnSyncReturns<string>;
 
+function resolveExecutorTools() {
+  return { git: gitExecutable(), docker: dockerExecutable() };
+}
+
 export function processExecutor(
   home: string,
-  tools: { git: string; docker: string; tar?: string } = {
-    git: gitExecutable(),
-    docker: dockerExecutable(),
-  },
+  tools: { git: string; docker: string; tar?: string } = resolveExecutorTools(),
   launch: Launch = spawnSync,
 ): Execute {
   return (tool, args, timeout) => {
