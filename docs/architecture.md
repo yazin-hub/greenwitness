@@ -2,17 +2,18 @@
 
 `src/index.ts` loads configuration, initializes the SQLite schema, closes the connection, and exits. Startup does not create experiment rows, call external services, or require Docker or credentials.
 
-| Module              | Responsibility                                                                     |
-| ------------------- | ---------------------------------------------------------------------------------- |
-| `src/config/`       | Read and validate the local application environment without logging values.        |
-| `src/experiments/`  | Experiment record model, independent of orchestration and transport.               |
-| `src/storage/`      | Local SQLite persistence via Node's built-in driver.                               |
-| `src/agents/`       | Reserved for future Omega agent definitions.                                       |
-| `src/runner/`       | Repository inspection, the Omega workflow, and the controlled baseline subprocess. |
-| `src/integrations/` | Reserved for future adapters; no external calls in Phase 1.                        |
-| `src/reports/`      | Reserved for future evidence and morning reports.                                  |
-| `tests/`            | Local configuration, on-disk SQLite persistence, and Omega package-loading checks. |
-| `runs/`             | Local run artifacts, with an allowlist for reviewed evidence.                      |
+| Module              | Responsibility                                                                             |
+| ------------------- | ------------------------------------------------------------------------------------------ |
+| `src/config/`       | Read and validate the local application environment without logging values.                |
+| `src/experiments/`  | Experiment record model, independent of orchestration and transport.                       |
+| `src/storage/`      | Local SQLite persistence via Node's built-in driver.                                       |
+| `src/agents/`       | Tirion Investigator and Engineer, candidate patch validation, and deterministic Verifier.  |
+| `src/runner/`       | Repository investigation, historical Docker replay, and the checkpointed Phase 7 workflow. |
+| `src/night/`        | Night runner preflight, planner, worker supervision, job execution, and artifact export.   |
+| `src/integrations/` | Placeholder for adapters.                                                                  |
+| `src/reports/`      | Placeholder; evidence is exported by the runners.                                          |
+| `tests/`            | Tests for configuration, storage, workflows, replay, and the night runner.                 |
+| `runs/`             | Local run artifacts and reviewed historical evidence.                                      |
 
 ## Phase 5A: deterministic Omega investigation
 
@@ -22,4 +23,10 @@
 
 **Recovery limits.** Completed checkpoint rounds are not replayed. A step interrupted before its checkpoint may rerun; evidence writes are idempotent. Interruption before the first checkpoint can restart from the beginning using the printed investigation ID. Status labels an in-progress checkpoint `interrupted-or-running` because it does not inspect process liveness. If the CLI dies during a baseline, the separate supervisor can finish or time out; its SQLite lock prevents another baseline from overlapping. Simultaneously killing the supervisor and its parent is outside the recovery guarantee. There is no automatic restart service. The fingerprint does not pin external tools or verify the contents of installed dependencies, and the baseline is not a sandbox for untrusted repositories. Git is selected from trusted system locations. The baseline does not use the caller’s search path, npm’s tool cache, or a `node_modules/.bin` shim. The detached supervisor owns the baseline lock and subprocess group. It receives the attempt name over a private parent IPC channel and validates it under its state directory before opening SQLite. Timeouts, output limits, and cancellation are terminal even if a receipt arrives later. For a restart before the first checkpoint, the stable investigation ID still resolves, but Omega can allocate a new run ID; use the stable ID rather than a superseded Omega ID. Attempt directories and database history are retained locally; no retention or encryption policy is implemented.
 
-**Future AI integration.** A bounded agent could choose among allowed checks or propose a focused test. It would consume the stored evidence, not replace measured results. This phase does not implement AI workers, mutation testing, historical replay, or a dashboard.
+## Phase 7: checkpointed historical replay and CI check verification
+
+The [Omega workflow](../src/runner/phase7-workflow.ts) checks the Tirion Investigator's proposed zones with Docker replay. Without a reproduced blind spot, it skips the Engineer and Verifier. With a reproduction, the Tirion Engineer proposes a bounded CI check, and the deterministic Verifier evaluates A (buggy without the patch), B (buggy with the patch), and C (fixed with the patch). Only the first verifier rejection can route to a revision and reverification. Omega checkpoints the workflow to SQLite; GreenWitness separately stores agent and verifier evidence. SonarQube Cloud gates eligible GitHub Actions runs on GreenWitness's own code, separately from the agent workflow.
+
+## Night runner: queued replay and planner supervision
+
+The night runner persists its job queue and results in SQLite. Its supervisor can restart a crashed worker up to the configured limit. Omega supervises the optional Tirion planner, which suggests a test order; the worker falls back to deterministic ordering when a planner answer is unavailable or invalid. Run logs and summaries are exported locally; see [run artifacts](../runs/README.md) and the [night runner usage](usage.md#night-runner-c6).
